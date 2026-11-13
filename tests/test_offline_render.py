@@ -38,7 +38,8 @@ def workdir(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     # Set to empty, not deleted: shortGPT.config.config calls load_dotenv() on import, which finds the project's
     # real .env and would refill deleted variables; load_dotenv never overrides variables that are already set.
-    for key in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "PIXABAY_API_KEY", "ELEVENLABS_API_KEY"):
+    for key in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "PIXABAY_API_KEY", "ELEVENLABS_API_KEY",
+                "ELEVENLABS_VOICE_ID", "ELEVENLABS_MODEL"):
         monkeypatch.setenv(key, "")
     for name in [m for m in sys.modules if m.startswith("shortGPT")]:
         monkeypatch.delitem(sys.modules, name)  # module-level databases bind to the current folder on import

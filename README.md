@@ -64,7 +64,7 @@ ShortGPT is a powerful framework for automating content creation. It simplifies 
 
 A revived fork of [RayVentura/ShortGPT](https://github.com/RayVentura/ShortGPT) (MIT, © 2024 Ray Ventura), for personal use
 on a Mac. Changes so far: Pixabay instead of Pexels for stock clips (Pexels stopped issuing keys), Python 3.13 with `uv`, dependencies without known vulnerabilities, a one-command terminal entry
-instead of the Gradio web UI, OpenRouter for LLM calls, Cyrillic captions, the hanging YouTube-metadata step removed.
+instead of the Gradio web UI, OpenRouter for LLM calls, ElevenLabs voice by id (edge-tts as a free option), Cyrillic captions, the hanging YouTube-metadata step removed.
 The Colab notebook, Docker image and docs site of the original are not maintained here. Plan and state: `ROUTE.md`.
 
 ## Quick start (macOS)
@@ -81,13 +81,15 @@ Create `.env` in the project folder:
 ```bash
 OPENROUTER_API_KEY=...    # https://openrouter.ai/keys — set a credit limit; model: SHORTGPT_MODEL (default anthropic/claude-haiku-5.5)
 PIXABAY_API_KEY=...       # log in at pixabay.com, the key is shown on https://pixabay.com/api/docs/ — free
+ELEVENLABS_API_KEY=...    # https://elevenlabs.io — text-to-speech permission is enough; set a credit limit (~$0.03 per video)
+# optional: ELEVENLABS_VOICE_ID (default: «Dmitry» kwajW3Xh5svCeKU5ky2S), ELEVENLABS_MODEL (default eleven_multilingual_v2)
 ```
 
-Make a vertical video from a ready story text (Russian by default, free edge-tts voice):
+Make a vertical video from a ready story text (Russian by default, ElevenLabs voice):
 
 ```bash
 uv run shortgpt "Рыбак вытащил из моря пианино. Никто не знал, откуда оно там взялось."
-uv run shortgpt -f story.txt --voice female
+uv run shortgpt -f story.txt --tts edge --voice female   # free edge-tts voice, often throttled
 ```
 
 The video lands in `videos/`.

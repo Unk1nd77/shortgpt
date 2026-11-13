@@ -1,10 +1,11 @@
 """shortgpt — make a vertical video from a ready story text in one command.
 
     uv run shortgpt "Текст истории..."
-    uv run shortgpt -f story.txt [--voice female] [--language Russian]
+    uv run shortgpt -f story.txt [--tts edge --voice female] [--language Russian]
     uv run shortgpt --resume <id>     # continue a run that stopped, without paying again for finished steps
 
-Needs ffmpeg, OPENROUTER_API_KEY (search queries for clips) and PIXABAY_API_KEY (stock clips) in .env.
+Needs ffmpeg and in .env: OPENROUTER_API_KEY (search queries for clips), PIXABAY_API_KEY (stock clips),
+ELEVENLABS_API_KEY (voice; optional ELEVENLABS_VOICE_ID, ELEVENLABS_MODEL). `--tts edge` uses the free edge-tts voice.
 """
 import argparse
 import os
@@ -13,6 +14,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REQUIRED_KEYS = ("PIXABAY_API_KEY",)
+TTS_KEYS = {"elevenlabs": ("ELEVENLABS_API_KEY",), "edge": ()}
+# «Dmitry» from the ElevenLabs Voice Library — the narrator chosen by ear in the owner's videogen (2026-11-01).
+DEFAULT_ELEVENLABS_VOICE_ID = "kwajW3Xh5svCeKU5ky2S"
 LLM_KEYS = ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY")
 
 
@@ -21,6 +25,8 @@ def parse_args(argv):
     parser.add_argument("text", nargs="?", help="story text; or use -f")
     parser.add_argument("-f", "--file", type=Path, help="read the story text from this file")
     parser.add_argument("--language", default="Russian", help="language of the text and voice (default: Russian)")
+    parser.add_argument("--tts", choices=("elevenlabs", "edge"), default="elevenlabs",
+                        help="voice engine: elevenlabs (paid, reliable; default) or edge (free edge-tts, often throttled)")
     parser.add_argument("--voice", choices=("male", "female"), default="male", help="edge-tts voice gender (default: male)")
     parser.add_argument("--resume", metavar="ID", help="continue the run with this id (printed when a run fails)")
     args = parser.parse_args(argv)
@@ -34,8 +40,8 @@ def parse_args(argv):
     return args
 
 
-def missing_keys(environ):
-    missing = [k for k in REQUIRED_KEYS if not environ.get(k)]
+def missing_keys(environ, tts="elevenlabs"):
+    missing = [k for k in REQUIRED_KEYS + TTS_KEYS[tts] if not environ.get(k)]
     if not any(environ.get(k) for k in LLM_KEYS):
         missing.append(" or ".join(LLM_KEYS))
     return missing
@@ -47,12 +53,14 @@ def main(argv=None):
 
     from dotenv import load_dotenv
     load_dotenv(PROJECT_ROOT / ".env")
-    missing = missing_keys(os.environ)
+    missing = missing_keys(os.environ, args.tts)
     if missing:
         print("Missing in .env: " + ", ".join(missing), file=sys.stderr)
         return 2
 
+    from shortGPT.api_utils.eleven_api import DEFAULT_MODEL
     from shortGPT.audio.edge_voice_module import EdgeTTSVoiceModule
+    from shortGPT.audio.eleven_voice_module import ElevenLabsVoiceModule
     from shortGPT.config.languages import EDGE_TTS_VOICENAME_MAPPING, Language
     from shortGPT.engine.content_video_engine import ContentVideoEngine
 
@@ -61,7 +69,12 @@ def main(argv=None):
     except ValueError:
         print(f"Unknown language: {args.language}", file=sys.stderr)
         return 2
-    voice = EdgeTTSVoiceModule(EDGE_TTS_VOICENAME_MAPPING[language][args.voice])
+    if args.tts == "elevenlabs":
+        voice = ElevenLabsVoiceModule(os.environ["ELEVENLABS_API_KEY"],
+                                      os.environ.get("ELEVENLABS_VOICE_ID") or DEFAULT_ELEVENLABS_VOICE_ID,
+                                      os.environ.get("ELEVENLABS_MODEL") or DEFAULT_MODEL)
+    else:
+        voice = EdgeTTSVoiceModule(EDGE_TTS_VOICENAME_MAPPING[language][args.voice])
     engine = ContentVideoEngine(voiceModule=voice, script=args.text or "", id=args.resume or "", isVerticalFormat=True,
                                 language=language, script_in_target_language=True)
     try:

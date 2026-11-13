@@ -25,9 +25,49 @@ def test_no_text_is_an_error():
 
 
 def test_missing_keys():
-    assert cli.missing_keys({"OPENROUTER_API_KEY": "x", "PIXABAY_API_KEY": "y"}) == []
-    assert cli.missing_keys({"OPENROUTER_API_KEY": "x", "PIXABAY_API_KEY": ""}) == ["PIXABAY_API_KEY"]
-    assert cli.missing_keys({"PIXABAY_API_KEY": "y"}) == [" or ".join(cli.LLM_KEYS)]
+    full = {"OPENROUTER_API_KEY": "x", "PIXABAY_API_KEY": "y", "ELEVENLABS_API_KEY": "z"}
+    assert cli.missing_keys(full) == []
+    assert cli.missing_keys({**full, "PIXABAY_API_KEY": ""}) == ["PIXABAY_API_KEY"]
+    assert cli.missing_keys({**full, "ELEVENLABS_API_KEY": ""}) == ["ELEVENLABS_API_KEY"]
+    assert cli.missing_keys({**full, "ELEVENLABS_API_KEY": ""}, tts="edge") == []
+    assert cli.missing_keys({"PIXABAY_API_KEY": "y", "ELEVENLABS_API_KEY": "z"}) == [" or ".join(cli.LLM_KEYS)]
+
+
+def test_tts_defaults_to_elevenlabs():
+    assert cli.parse_args(["текст"]).tts == "elevenlabs"
+    assert cli.parse_args(["текст", "--tts", "edge"]).tts == "edge"
+
+
+def test_elevenlabs_request_uses_voice_id_model_and_settings(tmp_path, monkeypatch):
+    from shortGPT.api_utils import eleven_api
+
+    calls = []
+
+    class Response:
+        status_code, content, text = 200, b"ID3fake-mp3", ""
+
+    def fake_post(url, headers, json, timeout):
+        calls.append((url, headers, json))
+        return Response()
+    monkeypatch.setattr(eleven_api.requests, "post", fake_post)
+    out = eleven_api.ElevenLabsAPI("key-123").generate_voice("Привет", "voice-abc", str(tmp_path / "v.mp3"))
+    url, headers, body = calls[0]
+    assert "text-to-speech/voice-abc" in url and headers["xi-api-key"] == "key-123"
+    assert body == {"text": "Привет", "model_id": "eleven_multilingual_v2",
+                    "voice_settings": {"stability": 0.4, "similarity_boost": 0.75, "speed": 1.15}}
+    assert (tmp_path / "v.mp3").read_bytes() == b"ID3fake-mp3" and out.endswith("v.mp3")
+
+
+def test_elevenlabs_does_not_retry_a_rejected_key(tmp_path, monkeypatch):
+    from shortGPT.api_utils import eleven_api
+
+    class Response:
+        status_code, content, text = 401, b"", '{"detail": "invalid_api_key"}'
+    calls = []
+    monkeypatch.setattr(eleven_api.requests, "post", lambda *a, **k: calls.append(1) or Response())
+    with pytest.raises(Exception, match="HTTP 401"):
+        eleven_api.ElevenLabsAPI("bad").generate_voice("Привет", "v", str(tmp_path / "v.mp3"))
+    assert len(calls) == 1
 
 
 def test_pixabay_picks_vertical_full_size_then_4k_and_skips_used(monkeypatch):
