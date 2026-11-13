@@ -89,7 +89,7 @@ def test_segments_without_clips_reuse_a_neighbour_and_none_at_all_fails():
     from shortGPT.engine.content_video_engine import fill_missing_clips
     assert fill_missing_clips([[[0, 1], ""], [[1, 2], "a"], [[2, 3], None], [[3, 4], "b"]]) == \
         [[[0, 1], "a"], [[1, 2], "a"], [[2, 3], "a"], [[3, 4], "b"]]
-    with pytest.raises(Exception, match="No stock clips"):
+    with pytest.raises(Exception, match="No clips found"):
         fill_missing_clips([[[0, 1], ""], [[1, 2], None]])
 
 

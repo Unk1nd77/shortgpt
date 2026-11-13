@@ -14,13 +14,15 @@ from shortGPT.editing_framework.editing_engine import (EditingEngine,
 from shortGPT.editing_utils import captions
 from shortGPT.editing_utils.handle_videos import make_vertical_clip
 from shortGPT.engine.abstract_content_engine import AbstractContentEngine
-from shortGPT.gpt import gpt_editing, gpt_translate, story_script
+from shortGPT.footage import youtube_footage
+from shortGPT.gpt import gpt_translate, gpt_utils, story_script
 
 
 # The default caption font (LuckiestGuy) has no Cyrillic glyphs; Roboto-Bold does (checked 2026-11-13).
 CYRILLIC_CAPTION_FONT = "fonts/Roboto-Bold.ttf"
 CYRILLIC_LANGUAGES = {Language.RUSSIAN.value, Language.UKRAINIAN.value}
 SPEECH_MATCH_MIN = 0.9  # share of script words the recogniser must hear; below it the voice or the timing is suspect
+ELEVENLABS_USD_PER_1000_CHARS = 0.08  # elevenlabs.io/pricing/api, checked 2026-11-13
 
 
 def fill_missing_clips(timed_urls):
@@ -28,7 +30,7 @@ def fill_missing_clips(timed_urls):
     before the step is marked done, so --resume searches again instead of rendering an empty path."""
     found = [url for _t, url in timed_urls if url]
     if not found:
-        raise Exception("No stock clips found for any segment (check PIXABAY_API_KEY and the search queries)")
+        raise Exception("No clips found for any phrase (YouTube refused and Pixabay found nothing: check PIXABAY_API_KEY)")
     filled, last = [], None
     for times, url in timed_urls:
         last = url or last
@@ -74,7 +76,8 @@ class ContentVideoEngine(AbstractContentEngine):
             return
         if not self._db_story:
             raise Exception("Nothing to voice: give a story or a ready script")
-        result = story_script.write_script(self._db_story, log=self.logger)
+        with self._model_cost():
+            result = story_script.write_script(self._db_story, log=self.logger)
         self._db_script_in_target_language = True  # set before the script: a crash in between must not translate it
         self._db_script = result["script"]
         self._db_script_stance = result["stance"]
@@ -122,27 +125,85 @@ class ContentVideoEngine(AbstractContentEngine):
             captions.align_to_script(whisper_analysis, spoken, audio_end=audio_utils.audio_seconds(self._db_audio_path)),
             max_chars=max_len)
 
+    def _model_cost(self):
+        """Adds what the model calls inside the `with` block cost to the run's total (kept across --resume)."""
+        engine = self
+
+        class Meter:
+            def __enter__(self):
+                self.before = gpt_utils.SPENT["usd"]
+
+            def __exit__(self, *_exc):
+                engine._db_model_usd = round((engine._db_model_usd or 0) + gpt_utils.SPENT["usd"] - self.before, 6)
+        return Meter()
+
     def _generateVideoSearchTerms(self):
+        """Phrases of the voice-over, YouTube searches for the story and, per phrase, what should be seen."""
         self.verifyParameters(captionsTimed=self._db_timed_captions)
-        # Returns a list of pairs of timing (t1,t2) + 3 search video queries, such as: [[t1,t2], [search_query_1, search_query_2, search_query_3]]
-        self._db_timed_video_searches = gpt_editing.getVideoSearchQueriesTimed(self._db_timed_captions)
+        phrases = youtube_footage.phrases_from_captions(self._db_timed_captions,
+                                                        audio_end=audio_utils.audio_seconds(self._db_audio_path))
+        with self._model_cost():
+            plan = youtube_footage.plan_footage(self._db_story or self._db_translated_script or self._db_script, phrases)
+        self._db_footage_phrases = phrases
+        self._db_footage_plan = plan
+        self.logger("YouTube searches: " + "; ".join(plan["queries"]))
+
+    def _findYoutubeMoments(self):
+        """Download the sources and have the model pick a frame per phrase. Saved, so --resume does not pay again."""
+        phrases, plan = self._db_footage_phrases, self._db_footage_plan
+        try:
+            sources = youtube_footage.find_sources(plan["queries"], self.dynamicAssetDir, log=self.logger)
+        except Exception as e:  # YouTube blocked or yt-dlp broken: the video is still made, from stock clips
+            self.logger(f"WARNING: YouTube unavailable ({type(e).__name__}); stock clips only")
+            sources = []
+        picks = [None] * len(phrases)
+        if sources:
+            try:
+                with self._model_cost():
+                    picks = youtube_footage.pick_moments(sources, phrases, plan["phrases"],
+                                                         model=os.environ.get("SHORTGPT_PICK_MODEL") or None)
+            except Exception as e:  # saved as «no picks»: --resume must not pay for a broken answer again
+                self.logger(f"WARNING: the model could not pick frames ({e}); stock clips only")
+        else:
+            # Not saved: a --resume tries YouTube again (nothing has been paid for yet).
+            self.logger("WARNING: no YouTube video could be downloaded; stock clips only")
+            self._db_footage_sources = []
+            return picks
+        self._db_footage_sources = sources
+        self._db_footage_picks = picks
+        return picks
 
     def _generateVideoUrls(self):
-        timed_video_searches = self._db_timed_video_searches
-        self.verifyParameters(captionsTimed=timed_video_searches)
-        timed_video_urls = []
-        used_links = []
-        for i, ((t1, t2), search_terms) in enumerate(timed_video_searches):
-            url = ""
-            for query in reversed(search_terms):
-                url = getBestVideo(query, orientation_landscape=not self._db_format_vertical, used_vids=used_links,
-                                   min_duration_s=t2 - t1)
-                if url:
-                    break
-            if url and self._db_format_vertical:
-                # Stock clips are mostly horizontal: crop each to 1080x1920 so the canvas stays vertical.
-                url = make_vertical_clip(url, f"{self.dynamicAssetDir}clip_{i:02d}.mp4", max_duration_s=(t2 - t1) + 1)
+        picks = self._db_footage_picks
+        if picks is None:
+            picks = self._findYoutubeMoments()
+        phrases, plan = self._db_footage_phrases, self._db_footage_plan
+        by_letter = {s["letter"]: s for s in self._db_footage_sources or []}
+        timed_video_urls, used_links, credits = [], [], []
+        for i, ((t1, t2, _text), pick) in enumerate(zip(phrases, picks)):
+            length = (t2 - t1) + 0.5
+            url, credit = "", ""
+            if pick:
+                source = by_letter[pick["letter"]]
+                try:
+                    url = youtube_footage.cut_clip(source, pick, length, f"{self.dynamicAssetDir}clip_{i:02d}.mp4")
+                    credit = f"YouTube {source['id']} с {pick['t']} с — {source['title']}"
+                except Exception as e:
+                    self.logger(f"Cutting clip {i + 1} failed ({type(e).__name__}); stock instead")
+                    url = ""
+            if not url:
+                stock = getBestVideo(plan["phrases"][i]["stock"], orientation_landscape=not self._db_format_vertical,
+                                     used_vids=used_links, min_duration_s=t2 - t1)
+                if stock and self._db_format_vertical:
+                    # Stock clips are mostly horizontal: crop each to 1080x1920 so the canvas stays vertical.
+                    stock = make_vertical_clip(stock, f"{self.dynamicAssetDir}clip_{i:02d}.mp4", max_duration_s=length + 0.5)
+                url = stock or ""
+                credit = f"сток Pixabay «{plan['phrases'][i]['stock']}»" if url else "нет клипа (соседний)"
             timed_video_urls.append([[t1, t2], url])
+            credits.append(credit)
+        self._db_clip_credits = credits
+        youtube = sum(1 for c in credits if c.startswith("YouTube"))
+        self.logger(f"Clips: {youtube} of {len(credits)} phrases from YouTube")
         self._db_timed_video_urls = fill_missing_clips(timed_video_urls)
 
     def _chooseBackgroundMusic(self):
@@ -204,5 +265,21 @@ class ContentVideoEngine(AbstractContentEngine):
             notes.append(f"Распознано: {self._db_speech_match:.0%} слов сценария")
         if self._db_script_problems:
             notes.append("Нарушены счётные правила: " + "; ".join(self._db_script_problems))
+        if self._db_clip_credits:
+            phrases = self._db_footage_phrases or []
+            notes.append("Кадры:\n" + "\n".join(
+                f"{i}. [{p[0]:.1f}–{p[1]:.1f} с] {p[2]}\n   → {c}" for i, (p, c) in enumerate(zip(phrases, self._db_clip_credits), 1)))
+        notes.append(self._price_note())
+        self.logger(notes[-1])
         with open(os.path.splitext(self._db_video_path)[0] + ".txt", "w", encoding="utf-8") as f:
             f.write("\n\n".join(notes) + "\n")
+
+    def _price_note(self):
+        model = self._db_model_usd or 0
+        spoken = self._db_translated_script or self._db_script or ""
+        if type(self.voiceModule).__name__ == "ElevenLabsVoiceModule":
+            voice = len(spoken) * ELEVENLABS_USD_PER_1000_CHARS / 1000
+            voice_text = f"голос ElevenLabs ≈ ${voice:.3f} ({len(spoken)} знаков)"
+        else:
+            voice, voice_text = 0.0, "голос бесплатный"
+        return f"Цена ролика: ≈ ${model + voice:.3f} — модель ${model:.4f} (OpenRouter), {voice_text}; YouTube и Pixabay бесплатно"

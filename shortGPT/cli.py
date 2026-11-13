@@ -5,10 +5,13 @@
     uv run shortgpt -f story.txt [--tts edge --voice female] [--language Russian]
     uv run shortgpt --resume <id>     # continue a run that stopped, without paying again for finished steps
 
-Needs ffmpeg and in .env: OPENROUTER_API_KEY (search queries for clips), PIXABAY_API_KEY (stock clips),
+Clips: a real YouTube moment per phrase (yt-dlp; the model picks the frame from contact sheets), a Pixabay stock
+clip where YouTube has none. Needs ffmpeg, deno (yt-dlp solves YouTube's challenge with it) and in .env:
+OPENROUTER_API_KEY (script, searches, frame picking), PIXABAY_API_KEY (stock clips),
 ELEVENLABS_API_KEY (voice; optional ELEVENLABS_VOICE_ID, ELEVENLABS_MODEL). `--tts edge` uses the free edge-tts voice.
-Optional: SHORTGPT_SCRIPT_MODEL (OpenRouter model for the script), SHORTGPT_WHISPER_MODEL (word times).
-The script is saved next to the video as a .txt file.
+Optional: SHORTGPT_SCRIPT_MODEL (OpenRouter model for the script), SHORTGPT_PICK_MODEL (frame picking),
+SHORTGPT_WHISPER_MODEL (word times).
+The script, the source of every clip and the price of the video are saved next to it as a .txt file.
 """
 import argparse
 import os
@@ -24,7 +27,7 @@ LLM_KEYS = ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY")
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(prog="shortgpt", description="Story text -> vertical video (voice, captions, stock clips).")
+    parser = argparse.ArgumentParser(prog="shortgpt", description="Story text -> vertical video (voice, captions, real YouTube clips).")
     parser.add_argument("text", nargs="?", help="the story (facts); or use -f")
     parser.add_argument("-f", "--file", type=Path, help="read the story from this file")
     parser.add_argument("--as-is", action="store_true", help="voice the text exactly as written, no script writing")

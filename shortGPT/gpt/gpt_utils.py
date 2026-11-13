@@ -78,6 +78,16 @@ class CutAnswerError(Exception):
     """The model returned nothing or hit the token limit."""
 
 
+# Dollars the model calls of this process cost, as OpenRouter reports them in `usage.cost` (0 for other providers).
+SPENT = {"usd": 0.0}
+
+
+def _add_cost(response):
+    cost = getattr(getattr(response, "usage", None), "cost", None)
+    if isinstance(cost, (int, float)):
+        SPENT["usd"] += cost
+
+
 def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_nl=True, conversation=None, model=None,
                    timeout=30, reasoning=False):
     """`model` picks an OpenRouter model for this call (else SHORTGPT_MODEL, else the default).
@@ -122,6 +132,7 @@ def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_
                 timeout=timeout,
                 extra_body=extra_body
                 )
+            _add_cost(response)  # a cut answer is paid for too
             choice = response.choices[0]
             if not choice.message.content or choice.finish_reason == "length":
                 # Asking again would pay again for the same cut answer.
