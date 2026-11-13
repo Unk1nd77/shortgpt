@@ -13,13 +13,19 @@ from shortGPT.editing_framework.editing_engine import (EditingEngine,
                                                        EditingStep)
 from shortGPT.editing_utils import captions
 from shortGPT.engine.abstract_content_engine import AbstractContentEngine
-from shortGPT.gpt import gpt_editing, gpt_translate, gpt_yt
+from shortGPT.gpt import gpt_editing, gpt_translate
+
+
+# The default caption font (LuckiestGuy) has no Cyrillic glyphs; Roboto-Bold does (checked 2026-11-13).
+CYRILLIC_CAPTION_FONT = "fonts/Roboto-Bold.ttf"
+CYRILLIC_LANGUAGES = {Language.RUSSIAN.value, Language.UKRAINIAN.value}
 
 
 class ContentVideoEngine(AbstractContentEngine):
 
     def __init__(self, voiceModule: VoiceModule, script: str, background_music_name="", id="",
-                 watermark=None, isVerticalFormat=False, language: Language = Language.ENGLISH):
+                 watermark=None, isVerticalFormat=False, language: Language = Language.ENGLISH,
+                 script_in_target_language=False):
         super().__init__(id, "general_video", language, voiceModule)
         if not id:
             if (watermark):
@@ -28,6 +34,7 @@ class ContentVideoEngine(AbstractContentEngine):
                 self._db_background_music_name = background_music_name
             self._db_script = script
             self._db_format_vertical = isVerticalFormat
+            self._db_script_in_target_language = script_in_target_language
 
         self.stepDict = {
             1:  self._generateTempAudio,
@@ -39,7 +46,7 @@ class ContentVideoEngine(AbstractContentEngine):
             7:  self._prepareBackgroundAssets,
             8: self._prepareCustomAssets,
             9: self._editAndRenderShort,
-            10: self._addMetadata
+            10: self._moveToVideosFolder
         }
 
     def _generateTempAudio(self):
@@ -49,7 +56,8 @@ class ContentVideoEngine(AbstractContentEngine):
             return
         self.verifyParameters(text=self._db_script)
         script = self._db_script
-        if (self._db_language != Language.ENGLISH.value):
+        # Records made before this flag existed have no value: None -> translate, as before.
+        if self._db_language != Language.ENGLISH.value and not (self._db_script_in_target_language or False):
             self._db_translated_script = gpt_translate.translateContent(script, self._db_language)
             script = self._db_translated_script
         self._db_temp_audio_path = self.voiceModule.generate_voice(
@@ -132,28 +140,13 @@ class ContentVideoEngine(AbstractContentEngine):
             else:
                 caption_type = EditingStep.ADD_CAPTION_LANDSCAPE_ARABIC if self._db_language == Language.ARABIC.value else EditingStep.ADD_CAPTION_LANDSCAPE
 
+            caption_font = {'font': CYRILLIC_CAPTION_FONT} if self._db_language in CYRILLIC_LANGUAGES else {}
             for (t1, t2), text in self._db_timed_captions:
                 videoEditor.addEditingStep(caption_type, {'text': text.upper(),
                                                           'set_time_start': t1,
-                                                          'set_time_end': t2})
+                                                          'set_time_end': t2,
+                                                          **caption_font})
 
             videoEditor.renderVideo(outputPath, logger= self.logger if self.logger is not self.default_logger else None)
 
         self._db_video_path = outputPath
-
-    def _addMetadata(self):
-        if not os.path.exists('videos/'):
-            os.makedirs('videos')
-        self._db_yt_title, self._db_yt_description = gpt_yt.generate_title_description_dict(self._db_script)
-
-        now = datetime.datetime.now()
-        date_str = now.strftime("%Y-%m-%d_%H-%M-%S")
-        newFileName = f"videos/{date_str} - " + \
-            re.sub(r"[^a-zA-Z0-9 '\n\.]", '', self._db_yt_title)
-
-        shutil.move(self._db_video_path, newFileName+".mp4")
-        with open(newFileName+".txt", "w", encoding="utf-8") as f:
-            f.write(
-                f"---Youtube title---\n{self._db_yt_title}\n---Youtube description---\n{self._db_yt_description}")
-        self._db_video_path = newFileName+".mp4"
-        self._db_ready_to_upload = True

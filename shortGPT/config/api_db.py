@@ -4,6 +4,7 @@ from shortGPT.database.db_document import TinyMongoDocument
 from dotenv import load_dotenv
 load_dotenv('./.env')
 class ApiProvider(enum.Enum):
+    OPENROUTER = "OPENROUTER_API_KEY"
     OPENAI = "OPENAI_API_KEY"
     GEMINI = "GEMINI_API_KEY"
     ELEVEN_LABS = "ELEVENLABS_API_KEY"

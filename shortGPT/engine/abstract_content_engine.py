@@ -1,4 +1,6 @@
+import datetime
 import os
+import shutil
 from abc import ABC
 
 from shortGPT.audio.voice_module import VoiceModule
@@ -56,6 +58,15 @@ class AbstractContentEngine(ABC):
             if not kargs[key]:
                 print(kargs)
                 raise Exception(f"Parameter :{key} is null")
+
+    def _moveToVideosFolder(self):
+        """Last step: put the rendered file into videos/ under a dated name and mark the content done."""
+        os.makedirs('videos', exist_ok=True)
+        date_str = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        target = f"videos/{date_str} - {self.dataManager.contentType} {self.id}.mp4"
+        shutil.move(self._db_video_path, target)
+        self._db_video_path = target
+        self._db_ready_to_upload = True
 
     def isShortDone(self):
         return self._db_ready_to_upload

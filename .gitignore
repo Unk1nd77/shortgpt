@@ -31,3 +31,5 @@ video.mp4
 Untitled-1.ipynb
 # Provodnik
 .claude/provodnik-state.json
+.database/*.lock
+.DS_Store

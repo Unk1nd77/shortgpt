@@ -69,10 +69,19 @@ def open_file(filepath):
         return infile.read()
 from openai import OpenAI
 
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+# Checked against https://openrouter.ai/api/v1/models on 2026-11-13; override with SHORTGPT_MODEL.
+OPENROUTER_DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
+
+
 def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_nl=True, conversation=None):
+    openrouter_key = ApiKeyManager.get_api_key("OPENROUTER_API_KEY")
     openai_key= ApiKeyManager.get_api_key("OPENAI_API_KEY")
     gemini_key = ApiKeyManager.get_api_key("GEMINI_API_KEY")
-    if gemini_key:
+    if openrouter_key:
+        client = OpenAI(api_key=openrouter_key, base_url=OPENROUTER_BASE_URL)
+        model = os.environ.get("SHORTGPT_MODEL") or OPENROUTER_DEFAULT_MODEL
+    elif gemini_key:
         client = OpenAI( 
             api_key=gemini_key,
             base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -82,7 +91,7 @@ def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_
         client = OpenAI( api_key=openai_key)
         model="gpt-4o-mini"
     else:
-        raise Exception("No OpenAI or Gemini API Key found for LLM request")
+        raise Exception("No OPENROUTER_API_KEY, GEMINI_API_KEY or OPENAI_API_KEY found for LLM request")
     max_retry = 5
     retry = 0
     error = ""
@@ -104,16 +113,19 @@ def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_
                 )
             text = response.choices[0].message.content.strip()
             if remove_nl:
-                text = re.sub('\s+', ' ', text)
+                text = re.sub(r'\s+', ' ', text)
             filename = '%s_llm_completion.txt' % time()
             if not os.path.exists('.logs/gpt_logs'):
                 os.makedirs('.logs/gpt_logs')
             with open('.logs/gpt_logs/%s' % filename, 'w', encoding='utf-8') as outfile:
                 outfile.write(f"System prompt: ===\n{system}\n===\n"+f"Chat prompt: ===\n{chat_prompt}\n===\n" + f'RESPONSE:\n====\n{text}\n===\n')
             return text
+        except (openai.AuthenticationError, openai.PermissionDeniedError, openai.NotFoundError) as oops:
+            # A wrong key or model id does not get better with retries.
+            raise Exception(f"LLM request rejected ({type(oops).__name__}) for model {model}: check the key and SHORTGPT_MODEL") from oops
         except Exception as oops:
             retry += 1
-            print('Error communicating with OpenAI:', oops)
+            print('Error communicating with the LLM endpoint:', oops)
             error = str(oops)
             sleep(1)
     raise Exception(f"Error communicating with LLM Endpoint Completion errored more than error: {error}")

@@ -60,31 +60,37 @@ ShortGPT is a powerful framework for automating content creation. It simplifies 
 
 - 🧠 **Memory and persistency**: Ensures long-term persistency of automated editing variables with TinyDB.
 
-## 🚀 Quick Start: Run ShortGPT on Google Colab (https://colab.research.google.com/drive/1_2UKdpF6lqxCqWaAcZb3rwMVQqtbisdE?usp=sharing)
+## This fork
 
-If you prefer not to install the prerequisites on your local system, you can use the Google Colab notebook. This option is free and requires no installation setup.
+A revived fork of [RayVentura/ShortGPT](https://github.com/RayVentura/ShortGPT) (MIT, © 2024 Ray Ventura), for personal use
+on a Mac. Changes so far: Python 3.13 with `uv`, dependencies without known vulnerabilities, a one-command terminal entry
+instead of the Gradio web UI, OpenRouter for LLM calls, Cyrillic captions, the hanging YouTube-metadata step removed.
+The Colab notebook, Docker image and docs site of the original are not maintained here. Plan and state: `ROUTE.md`.
 
-1. Click on the link to the Google Colab notebook: [https://colab.research.google.com/drive/1_2UKdpF6lqxCqWaAcZb3rwMVQqtbisdE?usp=sharing](https://colab.research.google.com/drive/1_2UKdpF6lqxCqWaAcZb3rwMVQqtbisdE?usp=sharing)
+## Quick start (macOS)
 
-2. Once you're in the notebook, simply run the cells in order from top to bottom. You can do this by clicking on each cell and pressing the 'Play' button, or by using the keyboard . Enjoy using ShortGPT!
+Needs [`uv`](https://docs.astral.sh/uv/) and `ffmpeg` (`brew install uv ffmpeg`).
 
-# Instructions for running shortGPT locally
-This guide provides step-by-step instructions for installing shortGPT and its dependencies.
-To run ShortGPT locally, you need Docker.
-
-## Installation Steps
-
-To run ShortGPT, you need to have docker. Follow the instructions "installation-notes.md" for more details.
-
-1. For running the Dockerfile, do this:
 ```bash
-docker build -t short_gpt_docker:latest .
-docker run -p 31415:31415 --env-file .env short_gpt_docker:latest
+uv sync
+uv run pytest -q          # offline check: renders a test video without keys
 ```
-## Running runShortGPT.py Web Interface
 
-2. After running the script, a Gradio interface should open at your local host on port 31415 (http://localhost:31415)
- 
+Create `.env` in the project folder:
+
+```bash
+OPENROUTER_API_KEY=...    # https://openrouter.ai/keys — set a credit limit; model: SHORTGPT_MODEL (default anthropic/claude-haiku-5.5)
+PEXELS_API_KEY=...        # https://www.pexels.com/api/ — free
+```
+
+Make a vertical video from a ready story text (Russian by default, free edge-tts voice):
+
+```bash
+uv run shortgpt "Рыбак вытащил из моря пианино. Никто не знал, откуда оно там взялось."
+uv run shortgpt -f story.txt --voice female
+```
+
+The video lands in `videos/`.
 
 ## Framework overview
 
