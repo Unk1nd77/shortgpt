@@ -245,8 +245,10 @@ Phrases (what is said | what should be seen):
 Rules:
 - The tile must show what the phrase is about: the same person, animal, place, object or action. The real people and
   places of the story beat generic look-alikes. If no tile fits the phrase at all, give null (a stock clip is used).
-- Never a news anchor or studio, a title card, a text screen, a map graphic or a black frame, unless the phrase is
-  about exactly that.
+- Never a news anchor or studio, a title card, a text screen, a map graphic, a dark, blurred or black frame, or a
+  presenter talking to the camera, unless the phrase is about exactly that.
+- Avoid tiles with burned-in subtitles or big words over the picture: they clash with our own captions. A clean
+  tile that fits a little less beats a tile with text on it.
 - Every tile at most once; two phrases from the same video at least 3 tiles apart. Prefer variety across videos.
 - x: where the main subject is across the tile, 0 = left edge, 1 = right edge (the vertical crop keeps a narrow band).
 
