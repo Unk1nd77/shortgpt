@@ -11,7 +11,7 @@ import statistics
 from shortGPT.audio.audio_utils import NUMBER_WORD
 from shortGPT.gpt import gpt_utils
 
-MAX_REWRITES = 2
+MAX_REWRITES = 4  # a rewrite costs ≈ $0.003 on claude-haiku-5.5; the voice is paid once, after the script
 WORDS_MIN, WORDS_MAX = 100, 130          # rule 24 asks 110–125; a few words either side is not a beat
 MEDIAN_MIN, MEDIAN_MAX = 8, 12           # rule 21
 FRAGMENT_WORDS, FRAGMENT_SHARE = 4, 0.125  # rule 21: ≤ 4 words, at most 12 % of sentences (one in eight)
@@ -20,7 +20,9 @@ DASH = re.compile(r"[—–]|\s-\s|^-|-$")
 ASIDES_MIN = 2                           # rule 21: 2–3 asides
 ASIDE = re.compile(r"(?<![\w-])(кстати|если что|по сути|представьте|как вы знаете|напомню|между прочим|кто не в курсе|"
                    r"честно говоря|к слову|по факту|на минуточку|прикиньте)(?![\w-])", re.IGNORECASE)
-FIRST_PERSON = re.compile(r"(?<![\w-])(я|мне|меня|мной|мой|моя|моё|мое|мои|по-моему|по мне)(?![\w-])", re.IGNORECASE)
+# a first-person pronoun, or a first-person verb as in rule 1's own example «по-другому объяснить не могу»
+FIRST_PERSON = re.compile(r"(?<![\w-])(я|мне|меня|мной|мой|моя|моё|мое|мои|по-моему|по мне|могу|скажу|считаю|думаю|"
+                          r"понимаю|признаюсь|сказал бы|честно скажу)(?![\w-])", re.IGNORECASE)
 
 
 def sentences(text):
@@ -57,6 +59,15 @@ def script_stats(text):
         "first_person": len(FIRST_PERSON.findall(text)),
         "asides": len(ASIDE.findall(text)),
     }
+
+
+def stats_line(text):
+    """Every counted value next to its target, so a rewrite fixing one rule keeps the others."""
+    s = script_stats(text)
+    return (f"слов {s['words']} (нужно 110–125); медиана предложения {s['median_words']} (8–12); "
+            f"обрывков ≤ 4 слов {s['fragments']} из {s['sentences']} (не больше одного на восемь); "
+            f"вставок {s['asides']} (2–3); чисел {s['numbers']} (≤ {NUMBERS_MAX}); цифр {s['digits']} (0); "
+            f"тире {s['dashes']} (0); первое лицо {s['first_person']} (≥ 1)")
 
 
 def check_script(text):
@@ -112,7 +123,8 @@ def write_script(story, log=print):
             break
         log(f"Script attempt {attempt}: " + "; ".join(result["problems"]))
         feedback = ("\nТвой прошлый сценарий:\n" + result["script"] +
-                    "\nПрограмма нашла нарушения правил, исправь их и сохрани всё остальное:\n- " + "\n- ".join(result["problems"]))
+                    "\nПрограмма посчитала: " + stats_line(result["script"]) +
+                    "\nИсправь нарушения, не сломав остальные значения:\n- " + "\n- ".join(result["problems"]))
     if best is None:
         raise Exception("the model gave no readable script")
     return best
