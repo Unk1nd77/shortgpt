@@ -1,11 +1,14 @@
-"""shortgpt — make a vertical video from a ready story text in one command.
+"""shortgpt — make a vertical video from a story in one command.
 
-    uv run shortgpt "Текст истории..."
+    uv run shortgpt "Факты истории..."        # the narrator script is written by the model (videogen script_rules)
+    uv run shortgpt --as-is -f script.txt     # voice this text exactly as written
     uv run shortgpt -f story.txt [--tts edge --voice female] [--language Russian]
     uv run shortgpt --resume <id>     # continue a run that stopped, without paying again for finished steps
 
 Needs ffmpeg and in .env: OPENROUTER_API_KEY (search queries for clips), PIXABAY_API_KEY (stock clips),
 ELEVENLABS_API_KEY (voice; optional ELEVENLABS_VOICE_ID, ELEVENLABS_MODEL). `--tts edge` uses the free edge-tts voice.
+Optional: SHORTGPT_SCRIPT_MODEL (OpenRouter model for the script), SHORTGPT_WHISPER_MODEL (word times).
+The script is saved next to the video as a .txt file.
 """
 import argparse
 import os
@@ -22,8 +25,9 @@ LLM_KEYS = ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY")
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="shortgpt", description="Story text -> vertical video (voice, captions, stock clips).")
-    parser.add_argument("text", nargs="?", help="story text; or use -f")
-    parser.add_argument("-f", "--file", type=Path, help="read the story text from this file")
+    parser.add_argument("text", nargs="?", help="the story (facts); or use -f")
+    parser.add_argument("-f", "--file", type=Path, help="read the story from this file")
+    parser.add_argument("--as-is", action="store_true", help="voice the text exactly as written, no script writing")
     parser.add_argument("--language", default="Russian", help="language of the text and voice (default: Russian)")
     parser.add_argument("--tts", choices=("elevenlabs", "edge"), default="elevenlabs",
                         help="voice engine: elevenlabs (paid, reliable; default) or edge (free edge-tts, often throttled)")
@@ -75,8 +79,10 @@ def main(argv=None):
                                       os.environ.get("ELEVENLABS_MODEL") or DEFAULT_MODEL)
     else:
         voice = EdgeTTSVoiceModule(EDGE_TTS_VOICENAME_MAPPING[language][args.voice])
-    engine = ContentVideoEngine(voiceModule=voice, script=args.text or "", id=args.resume or "", isVerticalFormat=True,
-                                language=language, script_in_target_language=True)
+    text = args.text or ""
+    engine = ContentVideoEngine(voiceModule=voice, script=text if args.as_is else "", story="" if args.as_is else text,
+                                id=args.resume or "", isVerticalFormat=True, language=language,
+                                script_in_target_language=True)
     try:
         for _step, message in engine.makeContent():
             print(message, flush=True)

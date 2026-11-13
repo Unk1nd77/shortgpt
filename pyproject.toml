@@ -14,7 +14,7 @@ dependencies = [
     "tinymongo>=1.3.1",
     "proglog>=0.1.12",
     "yt-dlp>=2026.10.26",
-    "whisper-timestamped>=1.15.9",
+    "mlx-whisper>=0.4.3",  # word times on Apple Silicon; declares torch, which only its converter needs
     "pillow>=13",  # moviepy 2.2.1 declares pillow<12; overridden below, checked by tests/
     "moviepy>=2.2.1",
     "edge-tts>=7.3.1",
@@ -40,6 +40,8 @@ packages = ["shortGPT"]
 environments = ["sys_platform == 'darwin'"]
 # Pillow < 13 has open advisories (OSV, 2026-11-13); moviepy 2.2.1 still caps it at <12.
 override-dependencies = ["pillow>=13"]
+# mlx-whisper lists torch unconditionally; transcription never imports it (route/decisions/004). tests/ check it stays out.
+exclude-dependencies = ["torch"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

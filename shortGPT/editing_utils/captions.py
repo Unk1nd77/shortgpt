@@ -1,3 +1,4 @@
+import difflib
 import re
 
 def getSpeechBlocks(whispered, silence_time=0.8):
@@ -105,3 +106,74 @@ def getCaptionsWithTime(transcriptions, maxCaptionSize=15, considerPunctuation=T
             current_length = len(word_text)
     
     return time_splits
+
+def _norm(word):
+    return re.sub(r"[^\w]", "", word.lower()).replace("ё", "е")
+
+
+def _spread(words, start, end):
+    """Times for words inside [start, end], each word's share by its length."""
+    end = max(end, start)
+    total = sum(len(w) for w in words) or 1
+    out, t = [], start
+    for w in words:
+        dt = (end - start) * len(w) / total
+        out.append({"text": w, "start": round(t, 3), "end": round(t + dt, 3)})
+        t += dt
+    return out
+
+
+def align_to_script(whisper_analysis, script):
+    """The script's own words, each with a time taken from the recogniser's words.
+    The recogniser only gives the timing: a misheard word («Падрио» for «под Рио») never reaches the captions."""
+    heard = [w for seg in whisper_analysis["segments"] for w in seg.get("words", [])]
+    said = script.split()
+    if not heard:
+        raise Exception("The recogniser heard no words in the voice-over")
+    matcher = difflib.SequenceMatcher(None, [_norm(w) for w in said], [_norm(w["text"]) for w in heard], autojunk=False)
+    timed = [None] * len(said)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                timed[i1 + k] = {"text": said[i1 + k], "start": heard[j1 + k]["start"], "end": heard[j1 + k]["end"]}
+        elif tag == "replace":
+            for k, w in enumerate(_spread(said[i1:i2], heard[j1]["start"], heard[j2 - 1]["end"])):
+                timed[i1 + k] = w
+    # script words nobody heard share the gap between their heard neighbours
+    i = 0
+    while i < len(timed):
+        if timed[i] is not None:
+            i += 1
+            continue
+        j = i
+        while j < len(timed) and timed[j] is None:
+            j += 1
+        start = timed[i - 1]["end"] if i else 0.0
+        end = timed[j]["start"] if j < len(timed) else max(start, heard[-1]["end"])
+        if end <= start:
+            end = start + 0.25 * (j - i)
+        timed[i:j] = _spread(said[i:j], start, end)
+        i = j
+    return timed
+
+
+def captions_from_words(words, max_chars=15, join_gap_s=0.35):
+    """Group timed words into captions of up to `max_chars` characters. A caption never runs over a sentence end;
+    after a comma it breaks once it is half full. A short silence (< join_gap_s) keeps the caption on screen."""
+    groups, current = [], []
+    for w in words:
+        if current and len(" ".join(x["text"] for x in current + [w])) > max_chars:
+            groups.append(current)
+            current = []
+        current.append(w)
+        text = " ".join(x["text"] for x in current)
+        if w["text"][-1] in ".!?…" or (w["text"][-1] in ",:;" and len(text) >= max_chars / 2):
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    captions = [[[g[0]["start"], g[-1]["end"]], " ".join(x["text"] for x in g)] for g in groups]
+    for prev, nxt in zip(captions, captions[1:]):
+        if 0 <= nxt[0][0] - prev[0][1] < join_gap_s:
+            prev[0][1] = nxt[0][0]
+    return captions

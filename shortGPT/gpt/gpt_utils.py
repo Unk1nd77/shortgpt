@@ -74,13 +74,19 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
 
 
-def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_nl=True, conversation=None):
+def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_nl=True, conversation=None, model=None,
+                   timeout=30, reasoning=False):
+    """`model` picks an OpenRouter model for this call (else SHORTGPT_MODEL, else the default).
+    `reasoning=False` turns off hidden thinking on OpenRouter: with it on, claude-haiku-5.5 spent the whole 2000-token
+    limit thinking and returned an empty or cut answer for the clip search queries (2026-11-13)."""
     openrouter_key = ApiKeyManager.get_api_key("OPENROUTER_API_KEY")
     openai_key= ApiKeyManager.get_api_key("OPENAI_API_KEY")
     gemini_key = ApiKeyManager.get_api_key("GEMINI_API_KEY")
+    extra_body = None
     if openrouter_key:
         client = OpenAI(api_key=openrouter_key, base_url=OPENROUTER_BASE_URL)
-        model = os.environ.get("SHORTGPT_MODEL") or OPENROUTER_DEFAULT_MODEL
+        extra_body = {"reasoning": {"enabled": bool(reasoning)}}
+        model = model or os.environ.get("SHORTGPT_MODEL") or OPENROUTER_DEFAULT_MODEL
     elif gemini_key:
         client = OpenAI( 
             api_key=gemini_key,
@@ -109,9 +115,13 @@ def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_
                 messages=messages,
                 max_tokens=max_tokens,
                 temperature=temp,
-                timeout=30
+                timeout=timeout,
+                extra_body=extra_body
                 )
-            text = response.choices[0].message.content.strip()
+            choice = response.choices[0]
+            if not choice.message.content or choice.finish_reason == "length":
+                raise Exception(f"empty or cut answer (finish_reason={choice.finish_reason}, limit {max_tokens} tokens)")
+            text = choice.message.content.strip()
             if remove_nl:
                 text = re.sub(r'\s+', ' ', text)
             filename = '%s_llm_completion.txt' % time()

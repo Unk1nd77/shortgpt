@@ -85,7 +85,7 @@ def test_video_engine_renders_vertical_russian_video_offline(workdir, monkeypatc
             return outputfile
 
     half = duration / 2
-    monkeypatch.setattr(audio_utils, "audioToText", lambda _path: fake_whisper(duration))
+    monkeypatch.setattr(audio_utils, "audioToText", lambda _path, **_kw: fake_whisper(duration))
     monkeypatch.setattr(cve.gpt_editing, "getVideoSearchQueriesTimed",
                         lambda _captions: [[[0.0, half], ["sea"] * 3], [[half, duration], ["piano"] * 3]])
     monkeypatch.setattr(cve, "getBestVideo", lambda *_a, **_k: str(clip))
@@ -103,3 +103,5 @@ def test_video_engine_renders_vertical_russian_video_offline(workdir, monkeypatc
     assert any(s["codec_type"] == "audio" for s in info["streams"])
     assert abs(float(info["format"]["duration"]) - duration) < 0.5
     assert caption_fonts and set(caption_fonts) == {cve.CYRILLIC_CAPTION_FONT}  # Russian captions use a Cyrillic font
+    notes = out.with_suffix(".txt").read_text(encoding="utf-8")
+    assert notes.startswith(SCRIPT) and "Распознано: 100%" in notes  # the script is saved next to the video

@@ -8,18 +8,19 @@ from shortGPT.audio import audio_utils
 from shortGPT.audio.audio_duration import get_asset_duration
 from shortGPT.audio.voice_module import VoiceModule
 from shortGPT.config.asset_db import AssetDatabase
-from shortGPT.config.languages import Language
+from shortGPT.config.languages import LANGUAGE_ACRONYM_MAPPING, Language
 from shortGPT.editing_framework.editing_engine import (EditingEngine,
                                                        EditingStep)
 from shortGPT.editing_utils import captions
 from shortGPT.editing_utils.handle_videos import make_vertical_clip
 from shortGPT.engine.abstract_content_engine import AbstractContentEngine
-from shortGPT.gpt import gpt_editing, gpt_translate
+from shortGPT.gpt import gpt_editing, gpt_translate, story_script
 
 
 # The default caption font (LuckiestGuy) has no Cyrillic glyphs; Roboto-Bold does (checked 2026-11-13).
 CYRILLIC_CAPTION_FONT = "fonts/Roboto-Bold.ttf"
 CYRILLIC_LANGUAGES = {Language.RUSSIAN.value, Language.UKRAINIAN.value}
+SPEECH_MATCH_MIN = 0.9  # share of script words the recogniser must hear; below it the voice or the timing is suspect
 
 
 def fill_missing_clips(timed_urls):
@@ -40,9 +41,12 @@ class ContentVideoEngine(AbstractContentEngine):
 
     def __init__(self, voiceModule: VoiceModule, script: str, background_music_name="", id="",
                  watermark=None, isVerticalFormat=False, language: Language = Language.ENGLISH,
-                 script_in_target_language=False):
+                 script_in_target_language=False, story=""):
+        """Give `script` to voice a text as is, or `story` (facts) to have the narrator script written first."""
         super().__init__(id, "general_video", language, voiceModule)
         if not id:
+            if story:
+                self._db_story = story
             if (watermark):
                 self._db_watermark = watermark
             if background_music_name:
@@ -52,17 +56,33 @@ class ContentVideoEngine(AbstractContentEngine):
             self._db_script_in_target_language = script_in_target_language
 
         self.stepDict = {
-            1:  self._generateTempAudio,
-            2:  self._speedUpAudio,
-            3:  self._timeCaptions,
-            4:  self._generateVideoSearchTerms,
-            5:  self._generateVideoUrls,
-            6:  self._chooseBackgroundMusic,
-            7:  self._prepareBackgroundAssets,
-            8: self._prepareCustomAssets,
-            9: self._editAndRenderShort,
-            10: self._moveToVideosFolder
+            1:  self._writeScript,
+            2:  self._generateTempAudio,
+            3:  self._levelAudio,
+            4:  self._timeCaptions,
+            5:  self._generateVideoSearchTerms,
+            6:  self._generateVideoUrls,
+            7:  self._chooseBackgroundMusic,
+            8:  self._prepareBackgroundAssets,
+            9: self._prepareCustomAssets,
+            10: self._editAndRenderShort,
+            11: self._moveToVideosFolder
         }
+
+    def _writeScript(self):
+        if self._db_script:
+            return
+        if not self._db_story:
+            raise Exception("Nothing to voice: give a story or a ready script")
+        result = story_script.write_script(self._db_story, log=self.logger)
+        self._db_script = result["script"]
+        self._db_script_stance = result["stance"]
+        self._db_script_retelling = result["retelling"]
+        self._db_script_problems = result["problems"]
+        self._db_script_in_target_language = True
+        self.logger("Script: " + result["script"])
+        if result["problems"]:
+            self.logger("Script still breaks counted rules: " + "; ".join(result["problems"]))
 
     def _generateTempAudio(self):
         if not self._db_script:
@@ -78,24 +98,27 @@ class ContentVideoEngine(AbstractContentEngine):
         self._db_temp_audio_path = self.voiceModule.generate_voice(
             script, self.dynamicAssetDir + "temp_audio_path.wav")
 
-    def _speedUpAudio(self):
+    def _levelAudio(self):
         if (self._db_audio_path):
             return
         self.verifyParameters(tempAudioPath=self._db_temp_audio_path)
-        # Since the video is not supposed to be a short( less than 60sec), there is no reason to speed it up
-        self._db_audio_path = self._db_temp_audio_path
-        return
-        self._db_audio_path = audio_utils.speedUpAudio(
-            self._db_temp_audio_path, self.dynamicAssetDir+"audio_voice.wav")
+        # The voice comes out of the TTS at about -25 LUFS; level it so the short is as loud as others (decisions/004).
+        self._db_audio_path = audio_utils.normalize_loudness(self._db_temp_audio_path, self.dynamicAssetDir + "voice_level.wav")
 
     def _timeCaptions(self):
         self.verifyParameters(audioPath=self._db_audio_path)
-        whisper_analysis = audio_utils.audioToText(self._db_audio_path)
+        whisper_analysis = audio_utils.audioToText(self._db_audio_path, language=LANGUAGE_ACRONYM_MAPPING.get(Language(self._db_language)),
+                                                   initial_prompt=self._db_script)
+        self._db_speech_match = round(audio_utils.speech_match(self._db_script, whisper_analysis["text"]), 3)
+        self.logger(f"Speech check: {self._db_speech_match:.0%} of the script heard")
+        if self._db_speech_match < SPEECH_MATCH_MIN:
+            self.logger(f"WARNING: the recogniser heard only {self._db_speech_match:.0%} of the script. Heard: {whisper_analysis['text']}")
         max_len = 15
         if not self._db_format_vertical:
             max_len = 30
-        self._db_timed_captions = captions.getCaptionsWithTime(
-            whisper_analysis, maxCaptionSize=max_len)
+        # Caption text is the script itself; the recogniser only gives each word its time.
+        self._db_timed_captions = captions.captions_from_words(
+            captions.align_to_script(whisper_analysis, self._db_script), max_chars=max_len)
 
     def _generateVideoSearchTerms(self):
         self.verifyParameters(captionsTimed=self._db_timed_captions)
@@ -168,3 +191,14 @@ class ContentVideoEngine(AbstractContentEngine):
             videoEditor.renderVideo(outputPath, logger= self.logger if self.logger is not self.default_logger else None)
 
         self._db_video_path = outputPath
+
+    def _moveToVideosFolder(self):
+        super()._moveToVideosFolder()
+        # The script next to the video, so it can be read without opening the database.
+        notes = [self._db_script]
+        if self._db_script_stance:
+            notes.append("Позиция: " + self._db_script_stance)
+        if self._db_speech_match is not None:
+            notes.append(f"Распознано: {self._db_speech_match:.0%} слов сценария")
+        with open(os.path.splitext(self._db_video_path)[0] + ".txt", "w", encoding="utf-8") as f:
+            f.write("\n\n".join(notes) + "\n")
