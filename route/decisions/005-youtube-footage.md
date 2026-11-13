@@ -3,7 +3,7 @@
 Работа: на каждую фразу озвучки найти в открытом видео момент, где видно то, о чём фраза, и вырезать его вертикальным клипом; где момента нет — стоковый клип.
 Вердикт: писать своё
 Выбрано: yt-dlp 2026.10.26 (поиск `ytsearch`, скачивание ≤720p без звука, длинные — первые 5 мин) + ffmpeg (листы кадров, нарезка, вертикальный кадр) + claude-haiku-5.5 на OpenRouter (запросы поиска; выбор кадра по листам кадров). Pixabay — запас на фразы без момента и на случай блокировки YouTube
-Покрывает: shortGPT/footage/youtube_footage.py, shortGPT/footage/__init__.py, shortGPT/engine/content_video_engine.py
+Покрывает: shortGPT/footage/youtube_footage.py, shortGPT/footage/__init__.py, shortGPT/engine/content_video_engine.py, shortGPT/gpt/gpt_utils.py
 Проверено: 2026-11-14
 Убираем: поиск запросов «4–5 с, 1–2 слова» для стока как основной путь (`gpt_editing.getVideoSearchQueriesTimed` больше не вызывается роликом)
 Цена: модель ≈ $0,002–0,005 за ролик (замер — `ROUTE.md`, «Факты»); YouTube и Pixabay бесплатно; ≈ 1–2 захода

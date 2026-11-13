@@ -1,11 +1,12 @@
-"""Real clips from YouTube, one per phrase of the voice-over (route/decisions/005).
+"""Real clips from YouTube, a shot per clause of the voice-over (route/decisions/005, 006).
 
-1. phrases_from_captions: the voice-over split into phrases (sentences, long ones halved), covering the whole audio.
-2. plan_footage: one text call — YouTube search queries for the story, and per phrase what should be on screen.
+1. shots_from_captions: the voice-over cut into shots by its words — a new shot at every sentence or clause, mean
+   1.5–2.7 s, never longer than 3.7 s (videogen planner rules 1, 4, 17; darwin format `cuts`, `composition`).
+2. plan_footage: one text call — YouTube search queries for the story, and per shot what should be on screen.
 3. find_sources: search, download ≤720p without sound (cached in .cache/youtube), one labelled frame sheet per video.
-4. pick_moments: one call with the sheets — the model names a frame («B34» = video B, second 34) for each phrase.
-5. cut_clip: ffmpeg cuts the moment, trims burned-in bars, crops 9:16 around the subject, 1080x1920.
-Phrases the model leaves without a frame get a stock clip (the engine does that).
+4. pick_moments: one call with the sheets — the model names a frame («B34» = video B, second 34) and a framing per shot.
+5. cut_clip: ffmpeg cuts the moment inside one scene of the source, trims burned-in bars, frames it 1080x1920.
+Shots the model leaves without a frame get a stock clip (the engine does that).
 """
 import base64
 import io
@@ -26,21 +27,30 @@ HEAD_S = 300                 # of a longer video only the first 5 minutes are do
 FRAME_EVERY_S = 2            # videogen contact sheets: a frame every 2 s
 FRAMES_MAX = 48              # one sheet per video: 6 x 8 tiles
 TILE_W, COLS = 256, 6
-PHRASE_MAX_S, PHRASE_MIN_S = 6.5, 1.5   # videogen clips are 1.5–6 s
-SAME_VIDEO_GAP_S = 4         # two phrases never get moments closer than this in one video
+# videogen darwin format: cuts.lead_s 0.1, composition.max_unchanged_s 3.7 (no stretch without a change, and our
+# shots have no camera moves; it is below cuts.max_shot_s 4.5); planner rule 1: a new shot
+# at every sentence or clause, mean 1.5–2.7 s; rule 17: no shot under 1 s; owner's milestone: shots 1.3–4.5 s.
+LEAD_S = 0.1
+SHOT_MIN_S, SHOT_TARGET_S, SHOT_MAX_S = 1.3, 2.2, 3.7
+SHOT_CLAUSE_PULL_S = 0.4
+SAME_VIDEO_GAP_S = 4         # two shots never get moments closer than this in one video
 BAND_MAX = 0.5               # at most this share of the frame is cut off at the top and at the bottom together
                              # (a 4:3 news upload: black letterbox plus a ticker ≈ 0.2 at the bottom, 2026-11-14)
+MAX_UPSCALE = 3.5            # darwin format framing.max_upscale: canvas px per source px
+MAX_SAME_RUN = 6             # darwin format composition.max_same_run: at most 6 shots in a row framed the same way
+FRAMES = ("full", "band", "wide")
+SCENE_THRESHOLD = 0.3        # ffmpeg scene score above which the source cuts to another shot
 SENTENCE_END = re.compile(r"[.!?…]$")
+CLAUSE_END = re.compile(r"[,:;.!?…]$")
 TILE = re.compile(r"^([A-Z])(\d+)$")
 FORMAT = "bv*[height<=720][vcodec^=avc1]/bv*[height<=720]/b[height<=720]"
 
 
-# 1. Phrases ------------------------------------------------------------------------------------------------------
+# 1. Shots --------------------------------------------------------------------------------------------------------
 
-def phrases_from_captions(timed_captions, audio_end=None):
-    """[[t1, t2, text], ...]: one phrase per sentence; longer than PHRASE_MAX_S is split at the caption boundary
-    nearest its middle, shorter than PHRASE_MIN_S joins its neighbour. Phrases touch each other and cover
-    0..audio_end, so there is never a moment without a clip."""
+def _sentences(timed_captions):
+    """Captions grouped by sentence (captions never run over a sentence end); a sentence shorter than SHOT_MIN_S
+    joins the next one (the last one joins the one before)."""
     groups, current = [], []
     for (t1, t2), text in timed_captions:
         current.append((float(t1), float(t2), text))
@@ -49,39 +59,72 @@ def phrases_from_captions(timed_captions, audio_end=None):
             current = []
     if current:
         groups.append(current)
-
-    def split(group):
-        if group[-1][1] - group[0][0] <= PHRASE_MAX_S or len(group) < 2:
-            return [group]
-        middle = (group[0][0] + group[-1][1]) / 2
-        cut = min(range(1, len(group)), key=lambda k: abs(group[k][0] - middle))
-        return split(group[:cut]) + split(group[cut:])
-
-    phrases = [[g[0][0], g[-1][1], " ".join(c[2] for c in g)] for group in groups for g in split(group)]
-    merged = []
-    for p in phrases:
-        if merged and (p[1] - p[0] < PHRASE_MIN_S or merged[-1][1] - merged[-1][0] < PHRASE_MIN_S):
-            merged[-1] = [merged[-1][0], p[1], merged[-1][2] + " " + p[2]]
+    joined = []
+    for g in groups:
+        if joined and joined[-1][-1][1] - joined[-1][0][0] < SHOT_MIN_S:
+            joined[-1] = joined[-1] + g
         else:
-            merged.append(list(p))
-    if not merged:
+            joined.append(g)
+    if len(joined) > 1 and joined[-1][-1][1] - joined[-1][0][0] < SHOT_MIN_S:
+        joined[-2:] = [joined[-2] + joined[-1]]
+    return joined
+
+
+def _split_sentence(group, screen_end, screen_start=None):
+    """A sentence into n near-equal shots (mean SHOT_TARGET_S, none over SHOT_MAX_S, none under SHOT_MIN_S), each cut
+    at the caption boundary nearest its target time; a clause end (comma, colon) counts as SHOT_CLAUSE_PULL_S nearer.
+    `screen_end` is when the next sentence's shot starts: a pause after the sentence stays on this sentence's picture;
+    `screen_start` (the first sentence: 0) counts the silence before it the same way."""
+    start = group[0][0] if screen_start is None else screen_start
+    span = screen_end - start
+    n = max(1, round(span / SHOT_TARGET_S))
+    while span / n > SHOT_MAX_S:
+        n += 1
+    n = min(n, len(group), max(1, int(span // SHOT_MIN_S)))
+    cuts, last = [], 0
+    for j in range(1, n):
+        target = start + j * span / n
+        options = [k for k in range(last + 1, len(group))
+                   if group[k][0] - group[last][0] >= SHOT_MIN_S and screen_end - group[k][0] >= SHOT_MIN_S * (n - j)]
+        if not options:
+            break
+        k = min(options, key=lambda k: abs(group[k][0] - target)
+                - (SHOT_CLAUSE_PULL_S if CLAUSE_END.search(group[k - 1][2].strip()) else 0))
+        cuts.append(k)
+        last = k
+    bounds = [0] + cuts + [len(group)]
+    return [group[a:b] for a, b in zip(bounds, bounds[1:])]
+
+
+def shots_from_captions(timed_captions, audio_end=None):
+    """[[t1, t2, text], ...]: a new shot at every sentence; a sentence longer than a shot is cut at clauses and
+    caption boundaries into near-equal shots of about SHOT_TARGET_S, never over SHOT_MAX_S unless a single caption is
+    that long. Each cut sits LEAD_S before its first word; shots touch each other and cover 0..audio_end, so there is
+    never a moment without a picture."""
+    sentences = _sentences(timed_captions)
+    ends = [nxt[0][0] for nxt in sentences[1:]] + [max(sentences[-1][-1][1], float(audio_end or 0))] if sentences else []
+    groups = [part for k, (sentence, end) in enumerate(zip(sentences, ends))
+              for part in _split_sentence(sentence, end, 0.0 if k == 0 else None)]
+    shots = [[g[0][0] - LEAD_S, g[-1][1], " ".join(c[2] for c in g)] for g in groups]
+    if not shots:
         return []
-    merged[0][0] = 0.0
-    for prev, nxt in zip(merged, merged[1:]):
-        nxt[0] = prev[1]
+    shots[0][0] = 0.0
+    for prev, nxt in zip(shots, shots[1:]):
+        nxt[0] = max(nxt[0], prev[0] + 0.5)
+        prev[1] = nxt[0]
     if audio_end:
-        merged[-1][1] = max(merged[-1][1], float(audio_end))
-    return [[round(a, 3), round(b, 3), t] for a, b, t in merged]
+        shots[-1][1] = max(shots[-1][1], float(audio_end))
+    return [[round(a, 3), round(b, 3), t] for a, b, t in shots]
 
 
 # 2. Plan ---------------------------------------------------------------------------------------------------------
 
-PLAN_PROMPT = """You find real footage on YouTube for a short vertical video. The narrator's script is split into numbered phrases.
+PLAN_PROMPT = """You find real footage on YouTube for a short vertical video. The narrator's script is cut into numbered shots (a clause or part of a sentence each).
 
 Story facts:
 {story}
 
-Phrases:
+Shots:
 {phrases}
 
 Reply with JSON only:
@@ -90,8 +133,9 @@ Reply with JSON only:
 queries: 3 or 4 YouTube searches that find videos of THIS story: the real people, animal, place or event by name
 (news reports, documentaries, amateur footage). English, plus one in the story's own language if it happened outside
 the English-speaking world. Not generic stock searches.
-see: for every phrase, what should be on screen while it is spoken, in concrete visual English (who or what, doing what).
-stock: for every phrase, a 1-2 word English stock-footage search for the same picture (used if YouTube has nothing).
+see: for every shot, what should be on screen while it is spoken, in concrete visual English (who or what, doing what):
+the person, animal, thing or place its words name (videogen planner rule 2).
+stock: for every shot, a 1-2 word English stock-footage search for the same picture (used if YouTube has nothing).
 """
 
 
@@ -238,26 +282,33 @@ def find_sources(queries, work_dir, log=print):
 PICK_PROMPT = """You are the picture editor of a short vertical video. Below are contact sheets of {n} YouTube videos.
 Each tile is labelled with the video's letter and the second it was taken at: «B34» = video B, second 34.
 
-For each numbered phrase of the voice-over choose the tile whose moment should play while the phrase is spoken.
-Phrases (what is said | what should be seen):
+For each numbered shot of the voice-over choose the tile whose moment plays while the shot's words are spoken.
+Shots (what is said | what should be seen):
 {phrases}
 
 Rules:
-- The tile must show what the phrase is about: the same person, animal, place, object or action. The real people and
-  places of the story beat generic look-alikes. If no tile fits the phrase at all, give null (a stock clip is used).
+- The tile shows what the shot's words name: the same person, animal, place, object or action. The real people and
+  places of the story beat generic look-alikes. If no tile fits the shot at all, give null (a stock clip is used).
+- Shot 1 is the hero of the story or the event itself, as close as the sheets allow: no wide shot of small people,
+  no title.
 - Never a news anchor or studio, a title card, a text screen, a map graphic, a dark, blurred or black frame, or a
-  presenter talking to the camera, unless the phrase is about exactly that.
+  presenter talking to the camera, unless the shot is about exactly that.
 - Avoid tiles with burned-in subtitles or big words over the picture: they clash with our own captions. A clean
   tile that fits a little less beats a tile with text on it.
-- Every tile at most once; two phrases from the same video at least 3 tiles apart. Prefer variety across videos.
-- x: where the main subject is across the tile, 0 = left edge, 1 = right edge (the vertical crop keeps a narrow band).
+- Every tile at most once; two shots from the same video at least 3 tiles apart. Prefer variety across videos.
+- x: where the main subject is across the tile, 0 = left edge, 1 = right edge.
+- frame: how the moment fills the vertical screen —
+  "full": cropped to the whole screen around x — a face, an animal, one figure, a peak moment;
+  "band": a tall 4:5 window around x over a blurred copy — a person with their surroundings, two figures, a detail;
+  "wide": the whole picture as a band over a blurred copy — a scene where who is where matters, a landscape.
+  Change the framing between neighbouring shots now and then.
 
 For each video also give top and bottom: the share of the frame height, measured from that edge, that must be cut off
 so that no burned-in bar, ticker, channel logo, subtitle or black border is left (0 if none, at most 0.25 each).
 Measure from the very edge of the tile: a black border plus the ticker above it count together.
 
 Reply with JSON only:
-{{"videos": {{"A": {{"top": 0, "bottom": 0.12}}}}, "picks": [{{"i": 1, "tile": "B34", "x": 0.5}}, {{"i": 2, "tile": null}}]}}
+{{"videos": {{"A": {{"top": 0, "bottom": 0.12}}}}, "picks": [{{"i": 1, "tile": "B34", "x": 0.5, "frame": "full"}}, {{"i": 2, "tile": null}}]}}
 """
 
 
@@ -270,9 +321,17 @@ def _tile_step(times):
     return (times[-1] - times[0]) / (len(times) - 1) / 2 if len(times) > 1 else 0
 
 
-def validate_picks(data, sources, n_phrases):
-    """Model answer -> one entry per phrase: {letter, t, x, top, bottom} or None. Unknown tiles, reused tiles and
-    moments too close to an earlier pick in the same video become None."""
+def _num(value, low, high, default):
+    try:
+        return min(high, max(low, float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def validate_picks(data, sources, n_shots):
+    """Model answer -> one entry per shot: {letter, t, x, top, bottom, frame} or None. Unknown tiles, reused tiles
+    and moments too close to an earlier pick in the same video become None; a framing the source is too small for
+    is replaced, and no framing runs more than MAX_SAME_RUN shots in a row."""
     by_letter = {s["letter"]: s for s in sources}
     bands = data.get("videos") or {}
     picks = {}
@@ -282,7 +341,7 @@ def validate_picks(data, sources, n_phrases):
         except (KeyError, TypeError, ValueError):
             continue
     out, taken = [], []
-    for i in range(1, n_phrases + 1):
+    for i in range(1, n_shots + 1):
         p = picks.get(i) or {}
         m = TILE.match(str(p.get("tile") or "").strip().upper())
         if not m or m.group(1) not in by_letter:
@@ -299,19 +358,41 @@ def validate_picks(data, sources, n_phrases):
             continue
         taken.append((letter, t))
         band = bands.get(letter) or {}
-
-        def num(value, low, high, default):
-            try:
-                return min(high, max(low, float(value)))
-            except (TypeError, ValueError):
-                return default
-        out.append({"letter": letter, "t": t, "x": num(p.get("x"), 0, 1, 0.5),
-                    "top": num(band.get("top"), 0, BAND_MAX / 2, 0), "bottom": num(band.get("bottom"), 0, BAND_MAX / 2, 0)})
-    return out
+        pick = {"letter": letter, "t": t, "x": _num(p.get("x"), 0, 1, 0.5),
+                "top": _num(band.get("top"), 0, BAND_MAX / 2, 0), "bottom": _num(band.get("bottom"), 0, BAND_MAX / 2, 0)}
+        pick["frame"] = fitting_frame(by_letter[letter], pick, str(p.get("frame") or "band"))
+        out.append(pick)
+    return vary_framing(out, by_letter)
 
 
-def pick_moments(sources, phrases, plan, model=None):
-    listing = "\n".join(f"{i}. {text} | {plan[i - 1]['see']}" for i, (_a, _b, text) in enumerate(phrases, 1))
+def fitting_frame(source, pick, wanted):
+    """`wanted` if the source is big enough for it (≤ MAX_UPSCALE), else the next wider framing."""
+    order = FRAMES[FRAMES.index(wanted):] if wanted in FRAMES else FRAMES[1:]
+    for frame in order:
+        if frame_geometry(source["width"], source["height"], pick["x"], pick["top"], pick["bottom"], frame)["upscale"] <= MAX_UPSCALE:
+            return frame
+    return "wide"
+
+
+def vary_framing(picks, by_letter):
+    """Breaks runs longer than MAX_SAME_RUN of one framing by giving the next shot another framing that fits."""
+    run_frame, run = None, 0
+    for pick in picks:
+        if not pick:
+            run_frame, run = None, 0
+            continue
+        if pick["frame"] == run_frame and run >= MAX_SAME_RUN:
+            for other in FRAMES:
+                if other != run_frame and fitting_frame(by_letter[pick["letter"]], pick, other) == other:
+                    pick["frame"] = other
+                    break
+        run = run + 1 if pick["frame"] == run_frame else 1
+        run_frame = pick["frame"]
+    return picks
+
+
+def pick_moments(sources, shots, plan, model=None):
+    listing = "\n".join(f"{i}. {text} | {plan[i - 1]['see']}" for i, (_a, _b, text) in enumerate(shots, 1))
     content = [{"type": "text", "text": PICK_PROMPT.format(n=len(sources), phrases=listing)}]
     for s in sources:
         content.append({"type": "text", "text": f"Video {s['letter']}: {s['title']} ({int(s['duration'])} s)"})
@@ -320,8 +401,8 @@ def pick_moments(sources, phrases, plan, model=None):
     for _ in range(2):
         try:
             raw = gpt_utils.llm_completion(conversation=[{"role": "user", "content": content}], temp=0.2,
-                                           max_tokens=3000, remove_nl=False, timeout=120, model=model)
-            return validate_picks(_json(raw), sources, len(phrases))
+                                           max_tokens=4000, remove_nl=False, timeout=120, model=model)
+            return validate_picks(_json(raw), sources, len(shots))
         except (ValueError, KeyError, TypeError, AttributeError) as e:  # a cut answer is not asked again: it would be paid again
             last = f"{type(e).__name__}: {e}"
     raise Exception(f"Could not pick footage moments: {last}")
@@ -329,28 +410,74 @@ def pick_moments(sources, phrases, plan, model=None):
 
 # 5. Cut ----------------------------------------------------------------------------------------------------------
 
-def crop_filter(width, height, x, top, bottom, size=(1080, 1920), fps=30):
-    """ffmpeg filter: cut the burned-in bands, then the widest 9:16 window centred on x, scaled to `size`."""
+def _even(v):
+    return int(v) // 2 * 2
+
+
+def frame_geometry(width, height, x, top, bottom, frame, size=(1080, 1920)):
+    """Window of the source to show (after cutting the bands) and how much it is enlarged on the canvas.
+    full: 9:16 window around x filling the canvas; band: 4:5 window around x, canvas-wide; wide: the whole picture."""
     out_w, out_h = size
-    y0 = int(height * top) // 2 * 2
-    ch = int(height * (1 - top - bottom)) // 2 * 2
-    cw = min(width, int(ch * out_w / out_h)) // 2 * 2
-    cx = int(min(max(x * width - cw / 2, 0), width - cw)) // 2 * 2
-    return f"crop={cw}:{ch}:{cx}:{y0},scale={out_w}:{out_h},setsar=1,fps={fps}"
+    y0, ch = _even(height * top), _even(height * (1 - top - bottom))
+    if frame == "full":
+        cw = _even(min(width, ch * out_w / out_h))
+        ch2 = _even(min(ch, cw * out_h / out_w))
+    elif frame == "band":
+        cw = _even(min(width, ch * 4 / 5))
+        ch2 = _even(min(ch, cw * 5 / 4))
+    else:
+        cw, ch2 = _even(width), ch
+    cx = _even(min(max(x * width - cw / 2, 0), width - cw))
+    cy = y0 + _even((ch - ch2) / 2)
+    upscale = out_h / ch2 if frame == "full" else out_w / cw
+    return {"w": cw, "h": ch2, "x": cx, "y": cy, "upscale": round(upscale, 2)}
 
 
-def clip_start(t, length, source_duration):
-    """Start the clip half a second before the chosen frame, so the frame is in it; keep the clip inside the video."""
-    start = max(0.0, t - 0.5)
-    if start + length > source_duration:
-        start = max(0.0, source_duration - length)
-    return round(start, 2)
+def frame_filter(width, height, pick, size=(1080, 1920), fps=30):
+    """ffmpeg -filter_complex for the pick: a full-screen crop, or the window as a band over its own blurred copy
+    (videogen planner rule 4: fit_blur / band around a focus / full-bleed)."""
+    out_w, out_h = size
+    frame = pick.get("frame", "full")  # picks saved before framing existed were full-screen crops
+    g = frame_geometry(width, height, pick["x"], pick["top"], pick["bottom"], frame, size)
+    crop = f"crop={g['w']}:{g['h']}:{g['x']}:{g['y']}"
+    if frame == "full":
+        return f"[0:v]{crop},scale={out_w}:{out_h},setsar=1,fps={fps}[v]"
+    y0, ch = _even(height * pick["top"]), _even(height * (1 - pick["top"] - pick["bottom"]))
+    return (f"[0:v]split[a][b];"
+            f"[a]crop={_even(width)}:{ch}:0:{y0},scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
+            f"crop={out_w}:{out_h},boxblur=24:2,eq=brightness=-0.08[bg];"
+            f"[b]{crop},scale={out_w}:-2[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={fps}[v]")
+
+
+def scene_cuts(path, start, end):
+    """Seconds (in the source) where the source itself cuts to another shot, between start and end."""
+    start = max(0.0, start)
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(path),
+                          "-an", "-vf", f"select='gt(scene,{SCENE_THRESHOLD})',metadata=print:file=-", "-f", "null", "-"],
+                         capture_output=True, text=True).stdout
+    return [round(start + float(m), 2) for m in re.findall(r"pts_time:([\d.]+)", out)]
+
+
+def clip_start(t, length, source_duration, cuts=()):
+    """Start half a second before the chosen frame, inside the source's scene that holds the frame: the shot must not
+    run over a cut of the source (it would look like two shots). A scene shorter than the shot runs on over its cut."""
+    before = [c for c in cuts if c <= t]
+    after = [c for c in cuts if c > t]
+    lo = max(before) if before else 0.0
+    hi = min(after) if after else source_duration
+    if hi - lo < length:
+        hi = source_duration  # the scene is too short: start on its cut and run on
+    start = min(max(t - 0.5, lo), hi - length)
+    return round(max(0.0, min(start, source_duration - length)), 2)
 
 
 def cut_clip(source, pick, length, out_path):
-    start = clip_start(pick["t"], length, source["duration"])
-    vf = crop_filter(source["width"], source["height"], pick["x"], pick["top"], pick["bottom"])
+    t = pick["t"]
+    cuts = scene_cuts(source["path"], t - length - 1, t + length + 1)
+    start = clip_start(t, length, source["duration"], cuts)
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{start}", "-t", f"{length:.2f}", "-i", source["path"],
-                    "-map", "0:v:0", "-an", "-dn", "-map_metadata", "-1", "-vf", vf, "-c:v", "libx264",
+                    "-filter_complex", frame_filter(source["width"], source["height"], pick), "-map", "[v]",
+                    "-an", "-dn", "-map_metadata", "-1", "-c:v", "libx264",
                     "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", str(out_path)], check=True)
     return str(out_path)

@@ -93,7 +93,7 @@ def test_video_engine_renders_vertical_russian_video_offline(workdir, monkeypatc
               "duration": 3.0, "times": [1], "sheet": ""}
     monkeypatch.setattr(yf, "find_sources", lambda *_a, **_k: [source])
     monkeypatch.setattr(yf, "pick_moments", lambda _s, phrases, _p, model=None:
-                        [{"letter": "A", "t": 1, "x": 0.3, "top": 0.1, "bottom": 0.0}] + [None] * (len(phrases) - 1))
+                        [{"letter": "A", "t": 1, "x": 0.3, "top": 0.1, "bottom": 0.0, "frame": "full"}] + [None] * (len(phrases) - 1))
     monkeypatch.setattr(cve, "getBestVideo", lambda *_a, **_k: str(clip))
 
     engine = cve.ContentVideoEngine(voiceModule=FakeVoice(), script=SCRIPT, isVerticalFormat=True,
@@ -111,5 +111,5 @@ def test_video_engine_renders_vertical_russian_video_offline(workdir, monkeypatc
     assert caption_fonts and set(caption_fonts) == {cve.CYRILLIC_CAPTION_FONT}  # Russian captions use a Cyrillic font
     notes = out.with_suffix(".txt").read_text(encoding="utf-8")
     assert notes.startswith(SCRIPT) and "Распознано: 100%" in notes  # the script is saved next to the video
-    assert "→ YouTube local с 1 с" in notes and "→ сток Pixabay «piano»" in notes  # where every clip came from
+    assert "→ YouTube local с 1 с, весь экран" in notes and "→ сток Pixabay «piano»" in notes  # where every clip came from
     assert "Цена ролика: ≈ $0.000" in notes  # no paid call was made

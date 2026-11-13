@@ -22,6 +22,7 @@ from shortGPT.gpt import gpt_translate, gpt_utils, story_script
 CYRILLIC_CAPTION_FONT = "fonts/Roboto-Bold.ttf"
 CYRILLIC_LANGUAGES = {Language.RUSSIAN.value, Language.UKRAINIAN.value}
 SPEECH_MATCH_MIN = 0.9  # share of script words the recogniser must hear; below it the voice or the timing is suspect
+FRAME_NAMES = {"full": "весь экран", "band": "полоса 4:5", "wide": "кадр целиком"}
 ELEVENLABS_USD_PER_1000_CHARS = 0.08  # elevenlabs.io/pricing/api, checked 2026-11-13
 
 
@@ -138,10 +139,12 @@ class ContentVideoEngine(AbstractContentEngine):
         return Meter()
 
     def _generateVideoSearchTerms(self):
-        """Phrases of the voice-over, YouTube searches for the story and, per phrase, what should be seen."""
+        """Shots of the voice-over (a clause each), YouTube searches for the story and, per shot, what should be seen."""
         self.verifyParameters(captionsTimed=self._db_timed_captions)
-        phrases = youtube_footage.phrases_from_captions(self._db_timed_captions,
-                                                        audio_end=audio_utils.audio_seconds(self._db_audio_path))
+        phrases = youtube_footage.shots_from_captions(self._db_timed_captions,
+                                                      audio_end=audio_utils.audio_seconds(self._db_audio_path))
+        lengths = [b - a for a, b, _t in phrases]
+        self.logger(f"Shots: {len(phrases)}, mean {sum(lengths) / len(lengths):.1f} s, {min(lengths):.1f}–{max(lengths):.1f} s")
         with self._model_cost():
             plan = youtube_footage.plan_footage(self._db_story or self._db_translated_script or self._db_script, phrases)
         self._db_footage_phrases = phrases
@@ -187,7 +190,7 @@ class ContentVideoEngine(AbstractContentEngine):
                 source = by_letter[pick["letter"]]
                 try:
                     url = youtube_footage.cut_clip(source, pick, length, f"{self.dynamicAssetDir}clip_{i:02d}.mp4")
-                    credit = f"YouTube {source['id']} с {pick['t']} с — {source['title']}"
+                    credit = f"YouTube {source['id']} с {pick['t']} с, {FRAME_NAMES[pick.get('frame', 'full')]} — {source['title']}"
                 except Exception as e:
                     self.logger(f"Cutting clip {i + 1} failed ({type(e).__name__}); stock instead")
                     url = ""
@@ -203,7 +206,7 @@ class ContentVideoEngine(AbstractContentEngine):
             credits.append(credit)
         self._db_clip_credits = credits
         youtube = sum(1 for c in credits if c.startswith("YouTube"))
-        self.logger(f"Clips: {youtube} of {len(credits)} phrases from YouTube")
+        self.logger(f"Clips: {youtube} of {len(credits)} shots from YouTube")
         self._db_timed_video_urls = fill_missing_clips(timed_video_urls)
 
     def _chooseBackgroundMusic(self):
