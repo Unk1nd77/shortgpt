@@ -90,9 +90,14 @@ def make_vertical_clip(source, output_file, max_duration_s, size=(1080, 1920), f
     parse ffmpeg's description of a file that has one.
     """
     w, h = size
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-t", f"{max_duration_s:.2f}", "-i", source,
-                    "-map", "0:v:0", "-dn", "-map_metadata", "-1", "-write_tmcd", "0",
-                    "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps}",
-                    "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-                    output_file], check=True)
+    # A stalled download must not hang the run: 20 s read timeout for URLs, one retry.
+    network = ["-rw_timeout", "20000000"] if str(source).startswith("http") else []
+    cmd = ["ffmpeg", "-loglevel", "error", "-y", *network, "-t", f"{max_duration_s:.2f}", "-i", source,
+           "-map", "0:v:0", "-dn", "-map_metadata", "-1", "-write_tmcd", "0",
+           "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps}",
+           "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", output_file]
+    try:
+        subprocess.run(cmd, check=True)
+    except subprocess.CalledProcessError:
+        subprocess.run(cmd, check=True)
     return output_file

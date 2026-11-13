@@ -22,6 +22,20 @@ CYRILLIC_CAPTION_FONT = "fonts/Roboto-Bold.ttf"
 CYRILLIC_LANGUAGES = {Language.RUSSIAN.value, Language.UKRAINIAN.value}
 
 
+def fill_missing_clips(timed_urls):
+    """A segment with no clip reuses its nearest neighbour's clip; no clip at all is an error raised here,
+    before the step is marked done, so --resume searches again instead of rendering an empty path."""
+    found = [url for _t, url in timed_urls if url]
+    if not found:
+        raise Exception("No stock clips found for any segment (check PIXABAY_API_KEY and the search queries)")
+    filled, last = [], None
+    for times, url in timed_urls:
+        last = url or last
+        filled.append([times, url or last])
+    first = found[0]
+    return [[times, url or first] for times, url in filled]
+
+
 class ContentVideoEngine(AbstractContentEngine):
 
     def __init__(self, voiceModule: VoiceModule, script: str, background_music_name="", id="",
@@ -96,14 +110,15 @@ class ContentVideoEngine(AbstractContentEngine):
         for i, ((t1, t2), search_terms) in enumerate(timed_video_searches):
             url = ""
             for query in reversed(search_terms):
-                url = getBestVideo(query, orientation_landscape=not self._db_format_vertical, used_vids=used_links)
+                url = getBestVideo(query, orientation_landscape=not self._db_format_vertical, used_vids=used_links,
+                                   min_duration_s=t2 - t1)
                 if url:
                     break
             if url and self._db_format_vertical:
                 # Stock clips are mostly horizontal: crop each to 1080x1920 so the canvas stays vertical.
                 url = make_vertical_clip(url, f"{self.dynamicAssetDir}clip_{i:02d}.mp4", max_duration_s=(t2 - t1) + 1)
             timed_video_urls.append([[t1, t2], url])
-        self._db_timed_video_urls = timed_video_urls
+        self._db_timed_video_urls = fill_missing_clips(timed_video_urls)
 
     def _chooseBackgroundMusic(self):
         if self._db_background_music_name:
