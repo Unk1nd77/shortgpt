@@ -25,6 +25,21 @@ def test_no_text_is_an_error():
 
 
 def test_missing_keys():
-    assert cli.missing_keys({"OPENROUTER_API_KEY": "x", "PEXELS_API_KEY": "y"}) == []
-    assert cli.missing_keys({"OPENROUTER_API_KEY": "x", "PEXELS_API_KEY": ""}) == ["PEXELS_API_KEY"]
-    assert cli.missing_keys({"PEXELS_API_KEY": "y"}) == [" or ".join(cli.LLM_KEYS)]
+    assert cli.missing_keys({"OPENROUTER_API_KEY": "x", "PIXABAY_API_KEY": "y"}) == []
+    assert cli.missing_keys({"OPENROUTER_API_KEY": "x", "PIXABAY_API_KEY": ""}) == ["PIXABAY_API_KEY"]
+    assert cli.missing_keys({"PIXABAY_API_KEY": "y"}) == [" or ".join(cli.LLM_KEYS)]
+
+
+def test_pixabay_picks_vertical_full_size_then_4k_and_skips_used(monkeypatch):
+    from shortGPT.api_utils import pixabay_api
+
+    def hit(i, w, h, duration=15):
+        return {"id": i, "duration": duration, "videos": {"large": {"url": f"u{i}", "width": w, "height": h},
+                                                          "tiny": {"url": f"t{i}", "width": w // 4, "height": h // 4}}}
+    hits = [hit(1, 1920, 1080), hit(2, 3840, 2160), hit(3, 1080, 1920), hit(4, 640, 360)]
+    monkeypatch.setattr(pixabay_api, "search_videos", lambda _q: hits)
+    used = []
+    assert pixabay_api.getBestVideo("sea", orientation_landscape=False, used_vids=used) == "u3"  # vertical full size
+    assert pixabay_api.getBestVideo("sea", orientation_landscape=False, used_vids=used) == "u2"  # then 4K to crop
+    assert pixabay_api.getBestVideo("sea", orientation_landscape=False, used_vids=used) == "u1"
+    assert pixabay_api.getBestVideo("sea", orientation_landscape=False, used_vids=used) is None  # 640x360 is too small

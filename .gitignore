@@ -33,3 +33,4 @@ Untitled-1.ipynb
 .claude/provodnik-state.json
 .database/*.lock
 .DS_Store
+.cache/

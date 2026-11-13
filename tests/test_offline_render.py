@@ -38,7 +38,7 @@ def workdir(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     # Set to empty, not deleted: shortGPT.config.config calls load_dotenv() on import, which finds the project's
     # real .env and would refill deleted variables; load_dotenv never overrides variables that are already set.
-    for key in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "PEXELS_API_KEY", "ELEVENLABS_API_KEY"):
+    for key in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "PIXABAY_API_KEY", "ELEVENLABS_API_KEY"):
         monkeypatch.setenv(key, "")
     for name in [m for m in sys.modules if m.startswith("shortGPT")]:
         monkeypatch.delitem(sys.modules, name)  # module-level databases bind to the current folder on import
@@ -48,7 +48,7 @@ def workdir(tmp_path, monkeypatch):
 def test_video_engine_renders_vertical_russian_video_offline(workdir, monkeypatch):
     duration = 4.0
     clip = workdir / "clip.mp4"
-    ffmpeg("-f", "lavfi", "-i", "testsrc=size=1080x1920:rate=30", "-t", "3", "-pix_fmt", "yuv420p", str(clip))
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=1920x1080:rate=30", "-t", "3", "-pix_fmt", "yuv420p", str(clip))
 
     from shortGPT.audio import audio_utils
     from shortGPT.audio.voice_module import VoiceModule

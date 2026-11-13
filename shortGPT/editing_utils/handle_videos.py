@@ -82,3 +82,12 @@ def get_aspect_ratio(video_file):
         sar = dar
     par = dar/sar
     return dar
+
+def make_vertical_clip(source, output_file, max_duration_s, size=(1080, 1920), fps=30):
+    """Scale and centre-crop a clip (URL or path) to a vertical 1080x1920 file without audio."""
+    w, h = size
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-t", f"{max_duration_s:.2f}", "-i", source,
+                    "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps}",
+                    "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                    output_file], check=True)
+    return output_file

@@ -1,6 +1,6 @@
 # Module: api_utils
 
-The `api_utils` module provides utility functions for working with different APIs. It includes three files: `image_api.py`, `pexels_api.py`, and `eleven_api.py`. Each file contains functions related to a specific API.
+The `api_utils` module provides utility functions for working with different APIs. It includes three files: `image_api.py`, `pixabay_api.py`, and `eleven_api.py`. Each file contains functions related to a specific API.
 
 ## File: image_api.py
 
@@ -20,15 +20,15 @@ This function takes an HTML response as input and extracts image URLs from it. I
 
 This function takes a query string as input and retrieves a list of image URLs from the Bing Images API. It replaces spaces in the query string with `+` and sends a GET request to the API. If the request is successful (status code 200), the HTML response is passed to `_extractBingImages` to extract the image URLs. If the request fails or no images are found, an exception is raised.
 
-## File: pexels_api.py
+## File: pixabay_api.py (replaced pexels_api.py; Pexels stopped issuing keys)
 
-This file contains functions for interacting with the Pexels Videos API and retrieving video URLs based on a query string.
+This file contains functions for interacting with the Pixabay Videos API and retrieving video URLs based on a query string.
 
 ### Functions:
 
 #### `search_videos(query_string, orientation_landscape=True)`
 
-This function takes a query string and an optional boolean parameter `orientation_landscape` as input. It sends a GET request to the Pexels Videos API to search for videos based on the query string. The orientation of the videos can be specified as landscape or portrait. The function returns the JSON response from the API.
+This function takes a query string and an optional boolean parameter `orientation_landscape` as input. It sends a GET request to the Pixabay Videos API (cached on disk for 24 h) and returns the list of hits.
 
 #### `getBestVideo(query_string, orientation_landscape=True, used_vids=[])`
 

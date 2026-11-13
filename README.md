@@ -56,14 +56,14 @@ ShortGPT is a powerful framework for automating content creation. It simplifies 
 
 - 🔗 **Caption Generation**: Automates the generation of video captions.
 
-- 🌐🎥 **Asset Sourcing**: Sources images and video footage from the internet, connecting with the web and Pexels API as necessary.
+- 🌐🎥 **Asset Sourcing**: Sources images and video footage from the internet, connecting with the web and the Pixabay API as necessary.
 
 - 🧠 **Memory and persistency**: Ensures long-term persistency of automated editing variables with TinyDB.
 
 ## This fork
 
 A revived fork of [RayVentura/ShortGPT](https://github.com/RayVentura/ShortGPT) (MIT, © 2024 Ray Ventura), for personal use
-on a Mac. Changes so far: Python 3.13 with `uv`, dependencies without known vulnerabilities, a one-command terminal entry
+on a Mac. Changes so far: Pixabay instead of Pexels for stock clips (Pexels stopped issuing keys), Python 3.13 with `uv`, dependencies without known vulnerabilities, a one-command terminal entry
 instead of the Gradio web UI, OpenRouter for LLM calls, Cyrillic captions, the hanging YouTube-metadata step removed.
 The Colab notebook, Docker image and docs site of the original are not maintained here. Plan and state: `ROUTE.md`.
 
@@ -80,7 +80,7 @@ Create `.env` in the project folder:
 
 ```bash
 OPENROUTER_API_KEY=...    # https://openrouter.ai/keys — set a credit limit; model: SHORTGPT_MODEL (default anthropic/claude-haiku-5.5)
-PEXELS_API_KEY=...        # https://www.pexels.com/api/ — free
+PIXABAY_API_KEY=...       # log in at pixabay.com, the key is shown on https://pixabay.com/api/docs/ — free
 ```
 
 Make a vertical video from a ready story text (Russian by default, free edge-tts voice):
@@ -121,7 +121,7 @@ ShortGPT utilizes the following technologies to power its functionality:
 
 - **EdgeTTS**: Microsoft's FREE EdgeTTS is used for voice synthesis, supporting way many more language than ElevenLabs currently.
 
-- **Pexels**: Pexels is used for sourcing background footage, allowing ShortGPT to connect with the web and access a wide range of images and videos.
+- **Pixabay**: Pixabay is used for sourcing background footage, allowing ShortGPT to connect with the web and access a wide range of images and videos.
 
 - **Bing Image**: Bing Image is used for sourcing images, providing a comprehensive database for ShortGPT to retrieve relevant visuals.
 

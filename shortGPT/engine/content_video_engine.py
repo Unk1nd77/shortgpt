@@ -3,7 +3,7 @@ import os
 import re
 import shutil
 
-from shortGPT.api_utils.pexels_api import getBestVideo
+from shortGPT.api_utils.pixabay_api import getBestVideo
 from shortGPT.audio import audio_utils
 from shortGPT.audio.audio_duration import get_asset_duration
 from shortGPT.audio.voice_module import VoiceModule
@@ -12,6 +12,7 @@ from shortGPT.config.languages import Language
 from shortGPT.editing_framework.editing_engine import (EditingEngine,
                                                        EditingStep)
 from shortGPT.editing_utils import captions
+from shortGPT.editing_utils.handle_videos import make_vertical_clip
 from shortGPT.engine.abstract_content_engine import AbstractContentEngine
 from shortGPT.gpt import gpt_editing, gpt_translate
 
@@ -92,13 +93,15 @@ class ContentVideoEngine(AbstractContentEngine):
         self.verifyParameters(captionsTimed=timed_video_searches)
         timed_video_urls = []
         used_links = []
-        for (t1, t2), search_terms in timed_video_searches:
+        for i, ((t1, t2), search_terms) in enumerate(timed_video_searches):
             url = ""
             for query in reversed(search_terms):
                 url = getBestVideo(query, orientation_landscape=not self._db_format_vertical, used_vids=used_links)
                 if url:
-                    used_links.append(url.split('.hd')[0])
                     break
+            if url and self._db_format_vertical:
+                # Stock clips are mostly horizontal: crop each to 1080x1920 so the canvas stays vertical.
+                url = make_vertical_clip(url, f"{self.dynamicAssetDir}clip_{i:02d}.mp4", max_duration_s=(t2 - t1) + 1)
             timed_video_urls.append([[t1, t2], url])
         self._db_timed_video_urls = timed_video_urls
 

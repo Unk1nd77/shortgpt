@@ -4,7 +4,7 @@
     uv run shortgpt -f story.txt [--voice female] [--language Russian]
     uv run shortgpt --resume <id>     # continue a run that stopped, without paying again for finished steps
 
-Needs ffmpeg, OPENROUTER_API_KEY (search queries for clips) and PEXELS_API_KEY (stock clips) in .env.
+Needs ffmpeg, OPENROUTER_API_KEY (search queries for clips) and PIXABAY_API_KEY (stock clips) in .env.
 """
 import argparse
 import os
@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-REQUIRED_KEYS = ("PEXELS_API_KEY",)
+REQUIRED_KEYS = ("PIXABAY_API_KEY",)
 LLM_KEYS = ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY")
 
 
