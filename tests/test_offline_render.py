@@ -49,7 +49,9 @@ def workdir(tmp_path, monkeypatch):
 def test_video_engine_renders_vertical_russian_video_offline(workdir, monkeypatch):
     duration = 4.0
     clip = workdir / "clip.mp4"
-    ffmpeg("-f", "lavfi", "-i", "testsrc=size=1920x1080:rate=30", "-t", "3", "-pix_fmt", "yuv420p", str(clip))
+    # A horizontal stock-like source with a timecode track (Pixabay files have one; it broke moviepy once).
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=1920x1080:rate=30", "-t", "3", "-pix_fmt", "yuv420p",
+           "-timecode", "00:00:00:00", str(clip))
 
     from shortGPT.audio import audio_utils
     from shortGPT.audio.voice_module import VoiceModule
