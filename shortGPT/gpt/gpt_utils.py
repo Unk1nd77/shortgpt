@@ -74,6 +74,10 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
 
 
+class CutAnswerError(Exception):
+    """The model returned nothing or hit the token limit."""
+
+
 def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_nl=True, conversation=None, model=None,
                    timeout=30, reasoning=False):
     """`model` picks an OpenRouter model for this call (else SHORTGPT_MODEL, else the default).
@@ -120,7 +124,8 @@ def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_
                 )
             choice = response.choices[0]
             if not choice.message.content or choice.finish_reason == "length":
-                raise Exception(f"empty or cut answer (finish_reason={choice.finish_reason}, limit {max_tokens} tokens)")
+                # Asking again would pay again for the same cut answer.
+                raise CutAnswerError(f"empty or cut answer (finish_reason={choice.finish_reason}, limit {max_tokens} tokens)")
             text = choice.message.content.strip()
             if remove_nl:
                 text = re.sub(r'\s+', ' ', text)
@@ -130,6 +135,8 @@ def llm_completion(chat_prompt="", system="", temp=0.7, max_tokens=2000, remove_
             with open('.logs/gpt_logs/%s' % filename, 'w', encoding='utf-8') as outfile:
                 outfile.write(f"System prompt: ===\n{system}\n===\n"+f"Chat prompt: ===\n{chat_prompt}\n===\n" + f'RESPONSE:\n====\n{text}\n===\n')
             return text
+        except CutAnswerError:
+            raise
         except (openai.AuthenticationError, openai.PermissionDeniedError, openai.NotFoundError) as oops:
             # A wrong key or model id does not get better with retries.
             raise Exception(f"LLM request rejected ({type(oops).__name__}) for model {model}: check the key and SHORTGPT_MODEL") from oops

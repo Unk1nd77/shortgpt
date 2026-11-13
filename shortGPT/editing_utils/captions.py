@@ -123,11 +123,11 @@ def _spread(words, start, end):
     return out
 
 
-def align_to_script(whisper_analysis, script):
+def align_to_script(whisper_analysis, script, audio_end=None):
     """The script's own words, each with a time taken from the recogniser's words.
     The recogniser only gives the timing: a misheard word («Падрио» for «под Рио») never reaches the captions."""
     heard = [w for seg in whisper_analysis["segments"] for w in seg.get("words", [])]
-    said = script.split()
+    said = [w for w in script.split() if _norm(w)]  # a lone «—» or «...» is not a word to show
     if not heard:
         raise Exception("The recogniser heard no words in the voice-over")
     matcher = difflib.SequenceMatcher(None, [_norm(w) for w in said], [_norm(w["text"]) for w in heard], autojunk=False)
@@ -154,6 +154,14 @@ def align_to_script(whisper_analysis, script):
             end = start + 0.25 * (j - i)
         timed[i:j] = _spread(said[i:j], start, end)
         i = j
+    # Whisper's word times sometimes step back; captions and clips need them in order and inside the voice-over.
+    prev_end = 0.0
+    for w in timed:
+        w["start"] = max(w["start"], prev_end)
+        w["end"] = max(w["end"], w["start"])
+        if audio_end is not None:
+            w["start"], w["end"] = min(w["start"], audio_end), min(w["end"], audio_end)
+        prev_end = w["end"]
     return timed
 
 
@@ -167,7 +175,8 @@ def captions_from_words(words, max_chars=15, join_gap_s=0.35):
             current = []
         current.append(w)
         text = " ".join(x["text"] for x in current)
-        if w["text"][-1] in ".!?…" or (w["text"][-1] in ",:;" and len(text) >= max_chars / 2):
+        last = w["text"].rstrip("»\"')")[-1:]
+        if last in (".", "!", "?", "…") or (last in (",", ":", ";") and len(text) >= max_chars / 2):
             groups.append(current)
             current = []
     if current:

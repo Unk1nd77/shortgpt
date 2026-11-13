@@ -1,5 +1,6 @@
 import difflib
 import json
+import math
 import os
 import re
 import subprocess
@@ -123,6 +124,12 @@ ORDINAL_WORD = re.compile(r"^(перв|втор|трет|четверт|пят|�
                           r"\w+десят|девяност|сот|\w+сот|тысячн|миллионн)(ый|ой|ая|ое|ого|ому|ом|ую|ые|ых|ым|ыми|ий|ья|ье|ьи|ьего|ьей|ьем)$")
 
 
+def audio_seconds(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    return float(out)
+
+
 def normalize_loudness(input_path, output_path, lufs=VOICE_LUFS, true_peak=VOICE_TRUE_PEAK):
     """Two-pass ffmpeg loudnorm: measure, then apply one linear gain (no pumping inside a phrase)."""
     target = f"I={lufs}:TP={true_peak}:LRA=11"
@@ -130,6 +137,8 @@ def normalize_loudness(input_path, output_path, lufs=VOICE_LUFS, true_peak=VOICE
                             f"loudnorm={target}:print_format=json", "-f", "null", "-"],
                            capture_output=True, text=True, check=True).stderr
     m = json.loads(probe[probe.rindex("{"):probe.rindex("}") + 1])
+    if not math.isfinite(float(m["input_i"])):
+        raise Exception(f"The voice-over is silent, nothing to level: {input_path}")
     rate = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate",
                            "-of", "csv=p=0", str(input_path)], capture_output=True, text=True, check=True).stdout.strip()
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(input_path), "-af",

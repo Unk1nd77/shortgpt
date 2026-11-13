@@ -83,6 +83,7 @@ def main(argv=None):
     engine = ContentVideoEngine(voiceModule=voice, script=text if args.as_is else "", story="" if args.as_is else text,
                                 id=args.resume or "", isVerticalFormat=True, language=language,
                                 script_in_target_language=True)
+    engine.set_logger(lambda message: print(message, flush=True))  # script checks and the speech check are shown
     try:
         for _step, message in engine.makeContent():
             print(message, flush=True)

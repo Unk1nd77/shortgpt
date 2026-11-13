@@ -2,7 +2,7 @@
 
 Работа: знать начало и конец каждого слова русской озвучки (для субтитров) локально на Mac Apple Silicon, без PyTorch; выровнять громкость озвучки до громкости готовых роликов.
 Вердикт: взять и подогнать
-Выбрано: mlx-whisper 0.4.3 + модель `mlx-community/whisper-large-v3-turbo` (≈1,6 ГБ, один раз), `word_timestamps=True`, `language="ru"`, текст сценария — подсказкой `initial_prompt`; torch выключен из установки `[tool.uv] exclude-dependencies = ["torch"]`. Громкость — ffmpeg `loudnorm` в два прохода (замер, затем `linear=true`), цель −14 LUFS, пик −1,5 dBTP
+Выбрано: mlx-whisper 0.4.3 + модель `mlx-community/whisper-large-v3-turbo` (≈1,6 ГБ, один раз), `word_timestamps=True`, `language="ru"`, без подсказки текстом (иначе сверка на слух ничего не доказывает); текст субтитров берётся из сценария, распознавание даёт только время слов; torch выключен из установки `[tool.uv] exclude-dependencies = ["torch"]`. Громкость — ffmpeg `loudnorm` в два прохода (замер, затем `linear=true`), цель −14 LUFS, пик −1,5 dBTP
 Покрывает: pypi:mlx-whisper, pypi:mlx, shortGPT/audio/audio_utils.py, shortGPT/editing_utils/captions.py, pyproject.toml
 Проверено: 2026-11-13
 Убираем: whisper-timestamped, torch, torchaudio (и всё, что тянули только они); шаг «ускорить звук» в движке ролика, который ничего не делал, становится шагом громкости

@@ -75,11 +75,11 @@ class ContentVideoEngine(AbstractContentEngine):
         if not self._db_story:
             raise Exception("Nothing to voice: give a story or a ready script")
         result = story_script.write_script(self._db_story, log=self.logger)
+        self._db_script_in_target_language = True  # set before the script: a crash in between must not translate it
         self._db_script = result["script"]
         self._db_script_stance = result["stance"]
         self._db_script_retelling = result["retelling"]
         self._db_script_problems = result["problems"]
-        self._db_script_in_target_language = True
         self.logger("Script: " + result["script"])
         if result["problems"]:
             self.logger("Script still breaks counted rules: " + "; ".join(result["problems"]))
@@ -107,9 +107,10 @@ class ContentVideoEngine(AbstractContentEngine):
 
     def _timeCaptions(self):
         self.verifyParameters(audioPath=self._db_audio_path)
-        whisper_analysis = audio_utils.audioToText(self._db_audio_path, language=LANGUAGE_ACRONYM_MAPPING.get(Language(self._db_language)),
-                                                   initial_prompt=self._db_script)
-        self._db_speech_match = round(audio_utils.speech_match(self._db_script, whisper_analysis["text"]), 3)
+        spoken = self._db_translated_script or self._db_script  # the text that was actually voiced
+        # No script as a prompt: the recogniser must hear the voice on its own, or the speech check proves nothing.
+        whisper_analysis = audio_utils.audioToText(self._db_audio_path, language=LANGUAGE_ACRONYM_MAPPING.get(Language(self._db_language)))
+        self._db_speech_match = round(audio_utils.speech_match(spoken, whisper_analysis["text"]), 3)
         self.logger(f"Speech check: {self._db_speech_match:.0%} of the script heard")
         if self._db_speech_match < SPEECH_MATCH_MIN:
             self.logger(f"WARNING: the recogniser heard only {self._db_speech_match:.0%} of the script. Heard: {whisper_analysis['text']}")
@@ -118,7 +119,8 @@ class ContentVideoEngine(AbstractContentEngine):
             max_len = 30
         # Caption text is the script itself; the recogniser only gives each word its time.
         self._db_timed_captions = captions.captions_from_words(
-            captions.align_to_script(whisper_analysis, self._db_script), max_chars=max_len)
+            captions.align_to_script(whisper_analysis, spoken, audio_end=audio_utils.audio_seconds(self._db_audio_path)),
+            max_chars=max_len)
 
     def _generateVideoSearchTerms(self):
         self.verifyParameters(captionsTimed=self._db_timed_captions)
@@ -200,5 +202,7 @@ class ContentVideoEngine(AbstractContentEngine):
             notes.append("Позиция: " + self._db_script_stance)
         if self._db_speech_match is not None:
             notes.append(f"Распознано: {self._db_speech_match:.0%} слов сценария")
+        if self._db_script_problems:
+            notes.append("Нарушены счётные правила: " + "; ".join(self._db_script_problems))
         with open(os.path.splitext(self._db_video_path)[0] + ".txt", "w", encoding="utf-8") as f:
             f.write("\n\n".join(notes) + "\n")

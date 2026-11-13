@@ -17,6 +17,9 @@ MEDIAN_MIN, MEDIAN_MAX = 8, 12           # rule 21
 FRAGMENT_WORDS, FRAGMENT_SHARE = 4, 0.125  # rule 21: ≤ 4 words, at most 12 % of sentences (one in eight)
 NUMBERS_MAX = 4                          # rule 21
 DASH = re.compile(r"[—–]|\s-\s|^-|-$")
+ASIDES_MIN = 2                           # rule 21: 2–3 asides
+ASIDE = re.compile(r"(?<![\w-])(кстати|если что|по сути|представьте|как вы знаете|напомню|между прочим|кто не в курсе|"
+                   r"честно говоря|к слову|по факту|на минуточку|прикиньте)(?![\w-])", re.IGNORECASE)
 FIRST_PERSON = re.compile(r"(?<![\w-])(я|мне|меня|мной|мой|моя|моё|мое|мои|по-моему|по мне)(?![\w-])", re.IGNORECASE)
 
 
@@ -25,7 +28,7 @@ def sentences(text):
 
 
 def words(text):
-    return re.findall(r"[\w-]+", text)
+    return re.findall(r"\w[\w-]*", text)
 
 
 def count_numbers(text):
@@ -52,6 +55,7 @@ def script_stats(text):
         "digits": len(re.findall(r"\d+", text)),
         "dashes": len(DASH.findall(text)),
         "first_person": len(FIRST_PERSON.findall(text)),
+        "asides": len(ASIDE.findall(text)),
     }
 
 
@@ -71,6 +75,8 @@ def check_script(text):
         problems.append(f"чисел {s['numbers']}, можно не больше {NUMBERS_MAX}")
     if s["digits"]:
         problems.append(f"цифр в тексте: {s['digits']}, пиши числа словами, как их произносят")
+    if s["asides"] < ASIDES_MIN:
+        problems.append(f"вставок вроде «кстати», «по сути», «представьте», «как вы знаете»: {s['asides']}, нужно 2–3")
     if not s["first_person"]:
         problems.append("нет позиции рассказчика от первого лица (я, мне, по-моему)")
     return problems
@@ -78,7 +84,7 @@ def check_script(text):
 
 def _ask(story, feedback=""):
     chat, system = gpt_utils.load_local_yaml_prompt("prompt_templates/story_script.yaml")
-    prompt = chat.replace("<<STORY>>", story).replace("<<FEEDBACK>>", feedback)
+    prompt = chat.replace("<<FEEDBACK>>", feedback).replace("<<STORY>>", story)  # the story's own text is never re-substituted
     raw = gpt_utils.llm_completion(chat_prompt=prompt, system=system, temp=0.8, max_tokens=12000, remove_nl=False,
                                    reasoning=True,
                                    model=os.environ.get("SHORTGPT_SCRIPT_MODEL") or None, timeout=120)
@@ -95,7 +101,7 @@ def write_script(story, log=print):
     for attempt in range(1, MAX_REWRITES + 2):
         try:
             result = _ask(story, feedback)
-        except (ValueError, KeyError, json.JSONDecodeError) as e:
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError, gpt_utils.CutAnswerError) as e:
             log(f"Script attempt {attempt}: unreadable answer ({type(e).__name__}), asking again")
             feedback = "\nПрошлый ответ не разобрался. Ответь одним объектом JSON с полями retelling, stance, script."
             continue

@@ -34,6 +34,7 @@ def test_good_script_passes_the_counted_rules():
     (GOOD.replace("пять контейнеров", "5 контейнеров"), "цифр"),
     (GOOD.replace("Честно, я бы сам", "Никто бы"), "первого лица"),
     (" ".join(GOOD.split()[:60]) + ".", "слов"),
+    (GOOD.replace("Кстати, по", "По"), "вставок"),
     (GOOD + " Вот так. Да. Конец. Всё.", "обрывков"),
 ])
 def test_counted_rule_breaks_are_named(bad, expected):
@@ -123,3 +124,38 @@ def test_unheard_script_words_get_the_gap_between_neighbours():
     from shortGPT.editing_utils import captions
     words = captions.align_to_script(_heard("один", "три"), "один два три")
     assert words[1]["text"] == "два" and words[0]["end"] <= words[1]["start"] <= words[1]["end"] <= words[2]["start"]
+
+
+def test_word_times_stay_in_order_and_inside_the_voice():
+    from shortGPT.editing_utils import captions
+    heard = {"text": "", "segments": [{"start": 0, "end": 2, "text": "", "words": [
+        {"text": "раз", "start": 1.0, "end": 2.0}, {"text": "два", "start": 0.5, "end": 0.9}]}]}
+    words = captions.align_to_script(heard, "раз ыы два три четыре — пять.", audio_end=2.5)
+    assert [w["text"] for w in words] == ["раз", "ыы", "два", "три", "четыре", "пять."]  # the lone dash is dropped
+    assert all(w["start"] <= w["end"] for w in words)
+    assert all(a["end"] <= b["start"] + 1e-6 for a, b in zip(words, words[1:]))
+    assert words[-1]["end"] <= 2.5
+
+
+def test_caption_breaks_after_a_closing_quote():
+    from shortGPT.editing_utils import captions
+    words = [{"text": t, "start": i, "end": i + 0.5} for i, t in enumerate(["Он", "сказал:", "«нет.»", "Потом", "ушёл."])]
+    assert [t for _x, t in captions.captions_from_words(words, max_chars=30)] == ["Он сказал: «нет.»", "Потом ушёл."]
+
+
+def test_cut_answer_is_not_paid_for_again(monkeypatch):
+    from shortGPT.gpt import gpt_utils
+    calls = []
+
+    class Choice:
+        finish_reason, message = "length", type("M", (), {"content": ""})()
+
+    class Client:
+        def __init__(self, **_kw):
+            self.chat = type("C", (), {"completions": type("X", (), {"create": staticmethod(
+                lambda **kw: calls.append(kw) or type("R", (), {"choices": [Choice()]})())})()})()
+    monkeypatch.setattr(gpt_utils, "OpenAI", Client)
+    monkeypatch.setattr(gpt_utils.ApiKeyManager, "get_api_key", staticmethod(lambda k: "x" if k == "OPENROUTER_API_KEY" else ""))
+    with pytest.raises(gpt_utils.CutAnswerError):
+        gpt_utils.llm_completion("hi")
+    assert len(calls) == 1 and calls[0]["extra_body"] == {"reasoning": {"enabled": False}}
