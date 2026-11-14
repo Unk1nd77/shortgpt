@@ -63,13 +63,19 @@ ShortGPT is a powerful framework for automating content creation. It simplifies 
 ## This fork
 
 A revived fork of [RayVentura/ShortGPT](https://github.com/RayVentura/ShortGPT) (MIT, © 2024 Ray Ventura), for personal use
-on a Mac. Changes so far: Pixabay instead of Pexels for stock clips (Pexels stopped issuing keys), Python 3.13 with `uv`, dependencies without known vulnerabilities, a one-command terminal entry
-instead of the Gradio web UI, OpenRouter for LLM calls, ElevenLabs voice by id (edge-tts as a free option), Cyrillic captions, the hanging YouTube-metadata step removed.
+on a Mac. Changes: Python 3.13 with `uv`, dependencies without known vulnerabilities, a one-command terminal entry
+instead of the Gradio web UI, OpenRouter for LLM calls; the narrator script is written from story facts by the rules of
+the owner's videogen project; ElevenLabs voice by id (edge-tts as a free option) levelled to −14 LUFS; word times with
+mlx-whisper (no torch); captions are the script's own words, Cyrillic font; real footage: a YouTube moment per shot
+(yt-dlp ≤720p, the model picks the frame and the framing from contact sheets), cut by the words — a shot per clause,
+mean ≈2.2 s; Pixabay stock clips as a fallback (Pexels stopped issuing keys); the hanging YouTube-metadata step removed.
+A video costs ≈ $0.07 (voice ≈ $0.06, model ≈ $0.01) and takes ≈3.5 min.
 The Colab notebook, Docker image and docs site of the original are not maintained here. Plan and state: `ROUTE.md`.
 
 ## Quick start (macOS)
 
-Needs [`uv`](https://docs.astral.sh/uv/) and `ffmpeg` (`brew install uv ffmpeg`).
+Needs [`uv`](https://docs.astral.sh/uv/), `ffmpeg` and `deno` (yt-dlp solves YouTube's challenge with it):
+`brew install uv ffmpeg deno`. Apple Silicon only (mlx-whisper).
 
 ```bash
 uv sync
@@ -81,18 +87,20 @@ Create `.env` in the project folder:
 ```bash
 OPENROUTER_API_KEY=...    # https://openrouter.ai/keys — set a credit limit; model: SHORTGPT_MODEL (default anthropic/claude-haiku-5.5)
 PIXABAY_API_KEY=...       # log in at pixabay.com, the key is shown on https://pixabay.com/api/docs/ — free
-ELEVENLABS_API_KEY=...    # https://elevenlabs.io — text-to-speech permission is enough; set a credit limit (~$0.03 per video)
+ELEVENLABS_API_KEY=...    # https://elevenlabs.io — text-to-speech permission is enough; set a credit limit (~$0.06 per video)
 # optional: ELEVENLABS_VOICE_ID (default: «Dmitry» kwajW3Xh5svCeKU5ky2S), ELEVENLABS_MODEL (default eleven_multilingual_v2)
 ```
 
-Make a vertical video from a ready story text (Russian by default, ElevenLabs voice):
+Make a vertical video from the facts of a story (Russian by default; the model writes the narrator script):
 
 ```bash
-uv run shortgpt "Рыбак вытащил из моря пианино. Никто не знал, откуда оно там взялось."
+uv run shortgpt -f story.txt
+uv run shortgpt --as-is -f script.txt                    # voice this text exactly as written
 uv run shortgpt -f story.txt --tts edge --voice female   # free edge-tts voice, often throttled
+uv run shortgpt --resume <id>                            # continue a run that stopped, without paying again
 ```
 
-The video lands in `videos/`.
+The video lands in `videos/`, with a `.txt` next to it: the script, where every shot comes from, and the price.
 
 ## Framework overview
 
