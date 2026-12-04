@@ -145,3 +145,10 @@ As an open-source project in a rapidly developing field, we are extremely open t
     <img src="https://api.star-history.com/svg?repos=RayVentura/ShortGPT&type=Date" alt="Star History Chart">
   </a>
 </p>
+
+## Как ведётся работа (этот форк)
+
+Форк [RayVentura/ShortGPT](https://github.com/RayVentura/ShortGPT). Своя работа идёт только в `origin`
+(`Unk1nd77/shortgpt`); в `upstream` ничего не отправляется — ни push, ни pull request. Из `upstream` только читаем
+(`git fetch upstream`). Ведёт один человек: законченное изменение — отдельный коммит, версии — аннотированные теги
+`vX.Y.Z`, временные ветки и worktree после работы удаляются.
