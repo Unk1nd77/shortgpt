@@ -152,3 +152,15 @@ As an open-source project in a rapidly developing field, we are extremely open t
 (`Unk1nd77/shortgpt`); в `upstream` ничего не отправляется — ни push, ни pull request. Из `upstream` только читаем
 (`git fetch upstream`). Ведёт один человек: законченное изменение — отдельный коммит, версии — аннотированные теги
 `vX.Y.Z`, временные ветки и worktree после работы удаляются.
+
+## Как ведётся работа
+
+Форк [RayVentura/ShortGPT](https://github.com/RayVentura/ShortGPT). Своя работа идёт только в `origin`
+(`Unk1nd77/shortgpt`); в `upstream` ничего не отправляется — ни push, ни pull request. Из `upstream` только читаем
+(`git fetch upstream`).
+
+- Главная ветка здесь — `revive` (вместо `main`); `stable` — прежняя рабочая линия, не развивается.
+- Мелкое законченное изменение — отдельный коммит в `revive`; большая переделка — в короткой ветке и pull request в `revive`.
+- Версии — аннотированные теги `vX.Y.Z` с описанием.
+- Push, слияние и выкладка — только по команде владельца и после того, как прошли проверки.
+- Временные ветки и worktree после работы удаляются.
